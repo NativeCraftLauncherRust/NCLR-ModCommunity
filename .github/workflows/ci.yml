@@ -26,6 +26,9 @@ jobs:
           cache: npm
       - name: Inspect build output (temporary)
         run: |
+          pwd
+          ls -la apps/web | head -20
+          git status --short
           ls -la apps/web/.cloudflare/output/v1 || true
           ls -la .cloudflare/output/v1 || true
       - name: Install dependencies
