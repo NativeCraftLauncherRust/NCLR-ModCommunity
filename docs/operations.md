@@ -55,6 +55,8 @@ cf d1 export nclr-mod-community-db --remote --output nclr-mod-community-backup.s
 
 ## Deployment and rollback
 
+The current local Cloudflare OAuth grant can read the account and write D1, but its Workers script and secret writes return HTTP 403. The Worker has not been uploaded. Create one 24-hour Account API Token in the Cloudflare dashboard with **Workers Scripts: Edit**, **Workers Routes: Edit**, **D1: Edit** and **Zone: Read** on account `Kexin_0@outlook.com's Account` and zone `nclr.cc.cd`. Save it as the `production` GitHub Environment secret `CLOUDFLARE_API_TOKEN`, then run **Deploy NCLR Mods** from `main`. Do not message the token into chat. This is the only outstanding credential needed for the Worker upload, D1 binding and Custom Domain attachment.
+
 Run the checks, then build and deploy through one Wrangler configuration. The checked-in `cloudflare.config.ts` remains the source configuration. Deployment uses the Cloudflare CLI's build output and uploads the same files.
 
 ```sh
