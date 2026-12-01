@@ -40,9 +40,7 @@ jobs:
         env:
           PUBLIC_SITE_URL: https://mods.nclr.cc.cd
           REGISTRY_PUBLIC_KEY: ${{ vars.REGISTRY_PUBLIC_KEY }}
-        run: |
-          npm run build
-          node scripts/prepare-build-output.mjs
+        run: npm run build
       - name: Deploy Worker and assets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

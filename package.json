@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "cf dev",
-    "build": "cf build",
+    "build": "cf build && node scripts/prepare-build-output.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
