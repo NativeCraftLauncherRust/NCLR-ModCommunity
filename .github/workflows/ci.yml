@@ -24,6 +24,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Inspect build output (temporary)
+        run: |
+          ls -la apps/web/.cloudflare/output/v1 || true
+          ls -la .cloudflare/output/v1 || true
       - name: Install dependencies
         run: npm ci
       - name: Typecheck
