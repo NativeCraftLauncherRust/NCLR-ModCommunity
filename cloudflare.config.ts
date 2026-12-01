@@ -53,7 +53,7 @@ export default defineConfig(({ mode }) => {
         ADMIN_GITHUB_USER_IDS: bindings.text(production ? '265815339' : (process.env.ADMIN_GITHUB_USER_IDS || '')),
         REGISTRY_ROOT_URL: bindings.text(process.env.REGISTRY_ROOT_URL || `https://raw.githubusercontent.com/${names.org}/${names.registry}/index/index/root.json`),
         REGISTRY_MIRROR_HOSTS: bindings.text(process.env.REGISTRY_MIRROR_HOSTS || ''),
-        PUBLIC_REGISTRY_PUBLIC_KEY: bindings.text('9b4ByvJt5XD0AEJdONBKU4fjbWhMPoYl34OVAS7Ztz8'),
+        PUBLIC_REGISTRY_PUBLIC_KEY: bindings.text(process.env.REGISTRY_PUBLIC_KEY ?? ''),
         ...(workerExists ? {} : {
           GITHUB_OAUTH_CLIENT_ID: bindings.secret(),
           GITHUB_OAUTH_CLIENT_SECRET: bindings.secret(),
