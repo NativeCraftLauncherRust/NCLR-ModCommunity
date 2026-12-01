@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /library
+Disallow: /login
+Disallow: /notifications
+Disallow: /settings
+Sitemap: https://mods.nclr.cc.cd/sitemap.xml

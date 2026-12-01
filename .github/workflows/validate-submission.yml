@@ -1,0 +1,93 @@
+name: Validate staged .hmod
+run-name: Validate submission ${{ inputs.submission_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      submission_id:
+        description: Community submission ID
+        required: true
+        type: string
+      validation_id:
+        description: Single validation attempt ID issued by the Worker
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: submission-validation-${{ inputs.validation_id }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VALIDATION_SUBMISSION_ID: ${{ inputs.submission_id }}
+      VALIDATION_ATTEMPT_ID: ${{ inputs.validation_id }}
+      VALIDATION_ORIGIN: ${{ vars.NCLR_VALIDATION_ORIGIN }}
+      REGISTRY_VALIDATOR_SHA: ${{ vars.NCLR_REGISTRY_VALIDATOR_SHA }}
+    steps:
+      - name: Check trusted validator revision
+        shell: bash
+        run: |
+          [[ "$REGISTRY_VALIDATOR_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$VALIDATION_SUBMISSION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]]
+          [[ "$VALIDATION_ATTEMPT_ID" =~ ^[0-9a-f]{32,64}$ ]]
+      - name: Check out trusted workflow script
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: worker/github/validate_submission.py
+          sparse-checkout-cone-mode: false
+      - name: Check out pinned Registry validator
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: ${{ github.repository_owner }}/${{ vars.NCLR_REGISTRY_REPOSITORY || 'NCLR-ModRegistry' }}
+          ref: ${{ vars.NCLR_REGISTRY_VALIDATOR_SHA }}
+          persist-credentials: false
+          path: registry-validator
+          sparse-checkout: |
+            /requirements.lock
+            /scripts/nclr_registry/
+            /tools/validator/
+          sparse-checkout-cone-mode: false
+      - name: Prepare pinned validation tools
+        shell: bash
+        run: |
+          work=$(mktemp -d /tmp/nclr-validation.XXXXXXXX)
+          printf 'VALIDATION_WORK_DIR=%s\n' "$work" >> "$GITHUB_ENV"
+          mkdir -p "$work/registry/scripts" "$work/registry/tools/validator" "$work/deps"
+          python3 -m venv "$RUNNER_TEMP/nclr-validator-python"
+          "$RUNNER_TEMP/nclr-validator-python/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: \
+            --target "$work/deps" -r registry-validator/requirements.lock
+          cargo build --locked --manifest-path registry-validator/tools/validator/Cargo.toml
+          cp -r registry-validator/scripts/nclr_registry "$work/registry/scripts/"
+          install -m 0755 registry-validator/tools/validator/target/debug/nclr-registry-validator "$work/registry/tools/validator/"
+          install -m 0644 worker/github/validate_submission.py "$work/scanner.py"
+      - name: Fetch exactly the bound private package
+        shell: bash
+        run: python3 worker/github/validate_submission.py download "$VALIDATION_WORK_DIR/package.hmod"
+      - name: Validate package as data in a network-isolated subprocess
+        shell: bash
+        run: |
+          work="$VALIDATION_WORK_DIR"
+          chmod 0755 "$work"
+          chmod 0644 "$work/package.hmod"
+          sudo install -d -o nobody -g nogroup -m 0700 "$work/scratch"
+          if ! timeout --kill-after=5s 120s sudo unshare --net --ipc --fork --kill-child -- \
+              setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs -- \
+              prlimit --as=805306368 --cpu=90 --fsize=83886080 --nofile=128 -- \
+              /usr/bin/env -i PATH=/usr/bin:/bin TMPDIR="$work/scratch" /usr/bin/python3 -I -B \
+              "$work/scanner.py" scan "$work/package.hmod" "$work/registry" "$work/deps" > "$work/result.json"; then
+            printf '%s\n' '{"ok":false,"reason":"Static validation exceeded its resource limits or could not complete."}' > "$work/result.json"
+          fi
+      - name: Return bounded scan result to the same attempt
+        shell: bash
+        run: python3 worker/github/validate_submission.py report "$VALIDATION_WORK_DIR/result.json"
