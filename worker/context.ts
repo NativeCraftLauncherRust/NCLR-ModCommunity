@@ -27,6 +27,7 @@ export interface Env {
   ADMIN_GITHUB_USER_IDS?: string
   REGISTRY_ROOT_URL: string
   REGISTRY_PUBLIC_KEY?: string
+  PUBLIC_REGISTRY_PUBLIC_KEY?: string
   REGISTRY_MIRROR_HOSTS?: string
   TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string

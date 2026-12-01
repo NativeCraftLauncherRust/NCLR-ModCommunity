@@ -201,14 +201,15 @@ async function installSnapshot(db: D1Database, catalog: z.infer<typeof catalogSc
 }
 
 export async function syncRegistry(env: Env, request: typeof fetch = fetch) {
-  if (!env.REGISTRY_PUBLIC_KEY || !env.REGISTRY_ROOT_URL) return {status:'unconfigured' as const}
+  const publicKey = env.REGISTRY_PUBLIC_KEY || env.PUBLIC_REGISTRY_PUBLIC_KEY
+  if (!publicKey || !env.REGISTRY_ROOT_URL) return {status:'unconfigured' as const}
   const state = await env.DB.prepare('SELECT active_revision,root_hash,root_etag FROM registry_sync_state WHERE id=1').first<State>()
   if (!state) throw new Error('registry_migration_required')
   try {
     const base = indexUrl(env.REGISTRY_ROOT_URL)
     const initial = await remote(base,rootLimit,request,state.root_etag)
     if (initial.bytes) {
-      const {root,hash} = await verifiedRoot(initial.bytes,env.REGISTRY_PUBLIC_KEY)
+      const {root,hash} = await verifiedRoot(initial.bytes,publicKey)
       if (root.revision < state.active_revision) throw new Error('index_rollback')
       if (root.revision === state.active_revision && hash !== state.root_hash) throw new Error('index_equivocation')
       if (root.revision > state.active_revision) {

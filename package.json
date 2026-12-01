@@ -15,6 +15,7 @@
     "test:e2e": "playwright test",
     "smoke": "node scripts/smoke.mjs",
     "deploy": "cf deploy --no-provision",
+    "deploy:prepared": "cf deploy --prebuilt --no-provision",
     "build:after": "node scripts/prepare-build-output.mjs"
   },
   "dependencies": {

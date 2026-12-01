@@ -1,0 +1,65 @@
+name: Deploy NCLR Mods
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Deploy with the prepared build output
+        required: true
+        default: production
+        type: choice
+        options: [production]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: nclr-mods-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'NativeCraftLauncherRust/NCLR-ModCommunity' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run lint -- --max-warnings=0
+      - name: Build
+        env:
+          PUBLIC_SITE_URL: https://mods.nclr.cc.cd
+          REGISTRY_PUBLIC_KEY: ${{ vars.REGISTRY_PUBLIC_KEY }}
+        run: |
+          npm run build
+          node scripts/prepare-build-output.mjs
+      - name: Deploy Worker and assets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          REGISTRY_PUBLIC_KEY: ${{ vars.REGISTRY_PUBLIC_KEY }}
+        run: npm run deploy:prepared
+      - name: Provision Worker secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          GITHUB_OAUTH_CLIENT_SECRET: ${{ secrets.OAUTH_CLIENT_SECRET }}
+          GITHUB_APP_ID: ${{ secrets.APP_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+          GITHUB_INSTALLATION_ID: ${{ secrets.APP_INSTALLATION_ID }}
+          GITHUB_WEBHOOK_SECRET: ${{ secrets.GITHUB_WEBHOOK_SECRET }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+        run: node scripts/set-worker-secrets.mjs
+      - name: Smoke test production
+        run: node scripts/smoke.mjs https://mods.nclr.cc.cd

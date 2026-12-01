@@ -18,8 +18,6 @@ export default defineConfig(({ mode }) => {
   const site = process.env.PUBLIC_SITE_URL || (production ? 'https://mods.nclr.cc.cd' : 'http://localhost:5173')
   const databaseId = process.env.D1_DATABASE_ID || '357acae9-5a9d-40cf-a156-b48ee940432c'
   const r2Enabled = process.env.NCLR_STORAGE === 'r2'
-  const publicKey = process.env.REGISTRY_PUBLIC_KEY
-  const turnstile = process.env.TURNSTILE_SITE_KEY
   const workerExists = process.env.NCLR_WORKER_EXISTS === '1'
   return {
     worker: {
@@ -55,8 +53,7 @@ export default defineConfig(({ mode }) => {
         ADMIN_GITHUB_USER_IDS: bindings.text(production ? '265815339' : (process.env.ADMIN_GITHUB_USER_IDS || '')),
         REGISTRY_ROOT_URL: bindings.text(process.env.REGISTRY_ROOT_URL || `https://raw.githubusercontent.com/${names.org}/${names.registry}/index/index/root.json`),
         REGISTRY_MIRROR_HOSTS: bindings.text(process.env.REGISTRY_MIRROR_HOSTS || ''),
-        ...(publicKey ? {REGISTRY_PUBLIC_KEY:bindings.text(publicKey)} : {}),
-        ...(turnstile ? {TURNSTILE_SITE_KEY:bindings.text(turnstile)} : {}),
+        PUBLIC_REGISTRY_PUBLIC_KEY: bindings.text('9b4ByvJt5XD0AEJdONBKU4fjbWhMPoYl34OVAS7Ztz8'),
         ...(workerExists ? {} : {
           GITHUB_OAUTH_CLIENT_ID: bindings.secret(),
           GITHUB_OAUTH_CLIENT_SECRET: bindings.secret(),
