@@ -4,7 +4,7 @@
 
 ## 自动化与构建
 
-TypeScript、ESLint、38 项 Vitest、35 项原有 Registry Python 测试、24 页 Astro 构建和社区 Vite 构建通过。使用独立发布包安装生产依赖后，回环预检通过，官网 24 页与内部资源链接检查也通过。Playwright 有 4 项通过，桌面完整链路在两个移动机型配置下按设计跳过。
+TypeScript、ESLint、40 项 Vitest、35 项原有 Registry Python 测试、24 页 Astro 构建和社区 Vite 构建通过。使用独立发布包安装生产依赖后，回环预检通过，官网 24 页与内部资源链接检查也通过。Playwright 有 4 项通过，桌面完整链路在两个移动机型配置下按设计跳过。
 
 ## 功能验证
 
@@ -14,6 +14,8 @@ TypeScript、ESLint、38 项 Vitest、35 项原有 Registry Python 测试、24 �
 - 测试检查未发布和撤销制品不可下载。验证 V2 原始 payload 的 Ed25519 签名、快照 SHA-256 和递增 revision。旧 Registry revision 1 的三份描述符已复核哈希与长度，纯 JSON 和解压内容一致。旧根 payload SHA-256 与 D1 已激活的 revision 1 相同，D1 当时无同步错误记录。此轮缺少旧部署的独立受信公钥，因此没有对 V1 生产根重新做公钥验签。
 - 创建真实增量加密仓储并恢复到新目录，校验文件与 SQLite 完整性。恢复后重启 Node，公开项目和原文件仍可读，撤销版本仍拒绝下载。
 - 桌面 Chromium 和 WebKit 的 iPhone、iPad 视口验证统一入口、深层页面刷新、深色主题、中英文切换及无横向溢出。完整投稿工作流在桌面 Chromium 执行。
+
+另行使用临时终端验证管理员 CLI 隐藏密码输入并生成 8 个恢复码。低磁盘阈值下，系统以 HTTP 507 拒绝新上传。后台任务过期租约可以重新领取并生成签名索引。
 
 ## D1 迁移演练
 
