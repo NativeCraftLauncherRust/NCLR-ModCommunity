@@ -23,6 +23,8 @@ export default defineConfig(({ mode }) => {
     worker: {
       name: names.worker,
       compatibilityDate: '2026-11-25',
+      // Credential-bearing outbound fetches must fail closed on redirects.
+      compatibilityFlags: ['fetch_redirect_error'],
       entrypoint,
       domains: production && process.env.NCLR_SKIP_CUSTOM_DOMAIN !== '1' ? [new URL(site).hostname] : [],
       triggers: [triggers.scheduled({schedule:'*/10 * * * *'})],
