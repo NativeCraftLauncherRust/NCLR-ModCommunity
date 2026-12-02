@@ -1,3 +1,4 @@
+import { fetchNoRedirect } from './fetch-no-redirect'
 import { z } from 'zod'
 import { type Env, fromUrl64, hex, httpsUrlSchema, projectIdSchema, readBounded, sha256, shaSchema, versionSchema } from './context'
 
@@ -85,7 +86,7 @@ async function verifiedRoot(raw: Uint8Array<ArrayBuffer>, publicKey: string) {
 async function remote(url: URL, limit: number, request: typeof fetch, etag?: string | null) {
   const headers = new Headers({Accept:'application/json'})
   if (etag) headers.set('If-None-Match',etag)
-  const result = await request(url,{headers,redirect:'error',signal:AbortSignal.timeout(9000)})
+  const result = await fetchNoRedirect(url,{headers,signal:AbortSignal.timeout(9000)},request)
   if (result.status === 304 && etag) return {bytes:null,etag}
   if (!result.ok || Number(result.headers.get('content-length') ?? 0) > limit) throw new Error('index_fetch_failed')
   return {bytes:await readBounded(result.body,limit),etag:result.headers.get('etag')}

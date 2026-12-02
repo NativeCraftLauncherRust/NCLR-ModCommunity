@@ -1,3 +1,4 @@
+import { fetchNoRedirect } from './fetch-no-redirect'
 import { getCookie, setCookie } from 'hono/cookie'
 import { z } from 'zod'
 import { ApiError, type Actor, type Ctx, body, hmac, ok, rate, requireActor, router, safeEqual, secretToken, url64 } from './context'
@@ -52,7 +53,7 @@ export async function challenge(c: Ctx, token?: string, action?: string) {
   const params = new URLSearchParams({secret: TURNSTILE_SECRET_KEY, response: token})
   const ip = c.req.header('cf-connecting-ip')
   if (ip) params.set('remoteip', ip)
-  const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {method: 'POST', body: params, redirect: 'error', signal: AbortSignal.timeout(4000)})
+  const response = await fetchNoRedirect('https://challenges.cloudflare.com/turnstile/v0/siteverify', {method: 'POST', body: params, signal: AbortSignal.timeout(4000)})
   const result = await response.json<{success: boolean; hostname: string; action?: string}>()
   if (!response.ok || !result.success || result.hostname !== new URL(c.req.url).hostname || (action && result.action !== action)) {
     throw new ApiError(400, 'challenge_failed', 'Bot protection could not validate this request.')
@@ -115,8 +116,8 @@ auth.get('/github/callback', async c => {
   if (!flow) throw new ApiError(400, 'oauth_state', 'The sign-in state has expired. Start sign-in again.')
   if (c.req.query('error') || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) return c.redirect('/login?error=github_denied', 303)
   const token = await oauthStage(c, 'token_exchange', async () => {
-    const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
-    method:'POST', headers: {Accept:'application/json','User-Agent':'NCLR-Mod-Community','Content-Type':'application/x-www-form-urlencoded'}, redirect:'error', signal:AbortSignal.timeout(15000),
+    const tokenResponse = await fetchNoRedirect('https://github.com/login/oauth/access_token', {
+    method:'POST', headers: {Accept:'application/json','User-Agent':'NCLR-Mod-Community','Content-Type':'application/x-www-form-urlencoded'}, signal:AbortSignal.timeout(15000),
     body: new URLSearchParams({client_id:c.env.GITHUB_OAUTH_CLIENT_ID!,client_secret:c.env.GITHUB_OAUTH_CLIENT_SECRET!,code,
       redirect_uri:callbackUrl(c),code_verifier:flow.verifier})
   })
@@ -125,8 +126,8 @@ auth.get('/github/callback', async c => {
     return token.data
   })
   const profile = await oauthStage(c, 'profile_fetch', async () => {
-    const profileResponse = await fetch('https://api.github.com/user', {
-    headers:{...githubApiHeaders,Authorization:'Bearer '+token.access_token},redirect:'error',signal:AbortSignal.timeout(15000)
+    const profileResponse = await fetchNoRedirect('https://api.github.com/user', {
+    headers:{...githubApiHeaders,Authorization:'Bearer '+token.access_token},signal:AbortSignal.timeout(15000)
   })
     const profile = profileSchema.safeParse(await profileResponse.json())
     if (!profileResponse.ok || !profile.success) throw new ApiError(502,'oauth_identity','GitHub could not provide the account identity.')
