@@ -24,3 +24,18 @@ for (const [path, types, expected] of checks) {
   }
   console.log(`${path} ${response.status} ${contentType}`)
 }
+
+const homepage = await fetch(base, {redirect:'error'})
+const html = await homepage.text()
+const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="(\/assets\/[^"]+\.js)"/g)].map(match => match[1])
+const styles = [...html.matchAll(/<link\b[^>]*\bhref="(\/assets\/[^"]+\.css)"/g)].map(match => match[1])
+if (!scripts.length || !styles.length) throw new Error('Production homepage has no compiled JS/CSS assets')
+for (const path of [...scripts, ...styles, '/brand/nclr-light.webp', '/brand/nclr-dark.webp', '/brand/apple-touch-icon.png']) {
+  const response = await fetch(new URL(path, base), {redirect:'error'})
+  const type = response.headers.get('content-type') ?? ''
+  const expected = path.endsWith('.js') ? /javascript/ : path.endsWith('.css') ? /text\/css/ : /image\//
+  if (!response.ok || !expected.test(type) || !(await response.arrayBuffer()).byteLength) {
+    throw new Error(`Static asset ${path}: unexpected response ${response.status} ${type}`)
+  }
+  console.log(`${path} ${response.status} ${type}`)
+}
