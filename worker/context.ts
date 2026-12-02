@@ -53,8 +53,10 @@ export const projectIdSchema = z.string().regex(idPattern)
 export const versionSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,95}$/)
 export const shaSchema = z.string().regex(/^[a-f0-9]{64}$/)
 export const httpsUrlSchema = z.string().max(512).url().refine(text => {
-  const url = new URL(text)
-  return url.protocol === 'https:' && !url.username && !url.password && !url.port
+  try {
+    const url = new URL(text)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port
+  } catch { return false }
 }, 'A public HTTPS URL is required')
 
 export class ApiError extends Error {

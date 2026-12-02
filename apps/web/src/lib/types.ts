@@ -190,6 +190,8 @@ export interface DraftVersion {
   channel?: string
   createdAt?: string
   submissionId?: string
+  platforms?: string[]
+  gameVersions?: string[]
 }
 
 export interface Submission {
@@ -218,7 +220,24 @@ export interface Submission {
   reviews?: { action?: string; decision?: string; reason?: string; note?: string; createdAt?: string }[]
 }
 
+export interface PackageMetadata {
+  id: string
+  version: string
+  name: string
+  api: string
+  authors: string[]
+  dependencies: { id: string; version?: string }[]
+  description?: string
+  projectId?: string
+  license?: string
+  issuesUrl?: string
+  homepage?: string
+  hasIcon: boolean
+}
+
 export interface Upload {
+  size?: number
+  metadata?: PackageMetadata
   id: string
   state?: string
   status?: string

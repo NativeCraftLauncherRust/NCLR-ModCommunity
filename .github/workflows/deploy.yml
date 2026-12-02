@@ -41,11 +41,13 @@ jobs:
           PUBLIC_SITE_URL: https://mods.nclr.cc.cd
           REGISTRY_PUBLIC_KEY: ${{ vars.REGISTRY_PUBLIC_KEY }}
           TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID || '357acae9-5a9d-40cf-a156-b48ee940432c' }}
         run: npm run build
       - name: Deploy Worker and assets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID || '357acae9-5a9d-40cf-a156-b48ee940432c' }}
           REGISTRY_PUBLIC_KEY: ${{ vars.REGISTRY_PUBLIC_KEY }}
           GITHUB_OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
           GITHUB_OAUTH_CLIENT_SECRET: ${{ secrets.OAUTH_CLIENT_SECRET }}
@@ -74,6 +76,7 @@ jobs:
           const secrets = Object.fromEntries(names.map(name => [name, process.env[name]]))
           writeFileSync(process.argv[2], JSON.stringify(secrets), {mode: 0o600})
           NODE
+          npx --no-install cf d1 migrations apply "$D1_DATABASE_ID" --dir migrations
           npm run deploy:prepared -- --secrets-file "$secrets_file"
       - name: Smoke test production
-        run: node scripts/smoke.mjs https://mods.nclr.cc.cd
+        run: node scripts/smoke.mjs https://mods.nclr.cc.cd --publishing

@@ -64,7 +64,7 @@ internal.post(route+'/result',async c=>{
   const internalId = await c.env.DB.prepare('SELECT internal_id FROM projects WHERE id=?').bind(row.project_id).first<string>('internal_id')
   if (result.ok && (!source || result.sha256!==source.sha256 || result.size!==source.size || result.manifest.id!==internalId ||
       (row.version && result.manifest.version!==row.version) ||
-      (result.manifest.license && result.manifest.license!==submitted.draft?.license))) {
+      (result.manifest.license.trim() && result.manifest.license.trim()!==submitted.draft?.license))) {
     result = {ok:false,reason:'The checked package differs from the draft identity, version, license or fingerprint.'}
   }
   if (result.ok) {
@@ -81,7 +81,7 @@ internal.post(route+'/result',async c=>{
     audit(c.env.DB,null,'submission.validation',row.id,{ok:result.ok,githubRunId:runId})
   ])
   try {await persist()} catch(error) {
-    if (!(error instanceof Error) || !/UNIQUE constraint failed/.test(error.message)) throw error
+    if (!(error instanceof Error) || !/UNIQUE constraint failed|duplicate_version_precedence/.test(error.message)) throw error
     result = {ok:false,reason:'A different submission already uses this version.'}
     await persist()
   }

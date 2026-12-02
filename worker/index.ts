@@ -85,7 +85,7 @@ app.get('/api/v1/status',async c => {
     .first<{active_revision:number;checked_at:string|null;synced_at:string|null;last_error:string|null}>()
   if (!db) throw new ApiError(503,'database_unavailable','The database is initializing.')
   const registryStatus = db.active_revision ? (db.last_error ? 'last_verified_snapshot' : 'operational') :
-    (c.env.REGISTRY_PUBLIC_KEY ? 'awaiting_index' : 'awaiting_trust_configuration')
+    ((c.env.REGISTRY_PUBLIC_KEY || c.env.PUBLIC_REGISTRY_PUBLIC_KEY) ? 'awaiting_index' : 'awaiting_trust_configuration')
   return ok(c,{status:db.active_revision && !db.last_error && oauthEnabled(c) && storageEnabled(c.env)?'operational':'partial',
     build:c.env.BUILD_SHA ?? 'unknown',services:{database:'operational',githubOAuth:oauthEnabled(c)?'configured':'awaiting_credentials',
       staging:storageEnabled(c.env)?(c.env.STORAGE_DRIVER || 'github'):'awaiting_credentials',githubApp:appEnabled(c.env)?'configured':'awaiting_credentials'},

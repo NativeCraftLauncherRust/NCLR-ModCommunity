@@ -34,3 +34,7 @@ jobs:
         run: npm run lint -- --max-warnings=0
       - name: Build
         run: npm run build
+      - name: Install browser test runtimes
+        run: npx playwright install --with-deps chromium webkit
+      - name: Test desktop, iPhone and iPad publishing
+        run: npm run test:e2e

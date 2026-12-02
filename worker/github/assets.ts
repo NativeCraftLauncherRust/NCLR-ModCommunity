@@ -142,9 +142,15 @@ export async function publishStagedAsset(
   const { releaseId, asset } = checkedRelease(release);
   if (source.onDraftCreated) await source.onDraftCreated(releaseId);
 
-  if (asset) {
+  const emptyStarter = asset?.state === "starter" && asset.name === address.fileName && asset.size === 0
+    ? numericId(asset.id) : null;
+  if (asset && !emptyStarter) {
     checkedAsset(asset);
   } else {
+    if (emptyStarter) {
+      // A failed GitHub upload can leave this empty reservation on the managed draft.
+      await githubJson(`${path}/releases/assets/${emptyStarter}`, { token, method: "DELETE" }, options);
+    }
     try {
       const uploaded = await githubJson<GitHubReleaseAsset>(`${path}/releases/${releaseId}/assets?name=${encodeURIComponent(address.fileName)}`, {
         token, method: "POST", assetUpload: true, upload: source.bytes,

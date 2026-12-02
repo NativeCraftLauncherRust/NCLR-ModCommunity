@@ -1,46 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
+import { d1For } from './helpers/d1'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { auth, session } from '../worker/auth'
 import { catalog } from '../worker/catalog'
 import { errorResponse, hmac, router, type Env } from '../worker/context'
 import { social } from '../worker/social'
-
-function d1For(sqlite: DatabaseSync) {
-  // Use real SQLite statements and transactional batches in environments without a Worker listener.
-  function prepare(sql: string, values: SQLInputValue[] = []) {
-    function execute() {
-      const previous = Number(sqlite.prepare('SELECT total_changes() AS total').get()?.total)
-      const results = sqlite.prepare(sql).all(...values)
-      const changes = Number(sqlite.prepare('SELECT total_changes() AS total').get()?.total) - previous
-      return {success: true, results, meta: {changes}}
-    }
-    return {
-      bind: (...next: SQLInputValue[]) => prepare(sql, next),
-      execute,
-      all: async () => execute(),
-      run: async () => execute(),
-      first: async (key?: string) => {
-        const row = execute().results[0]
-        return key === undefined ? row ?? null : row?.[key] ?? null
-      },
-    }
-  }
-  return {
-    prepare,
-    batch: async (statements: ReturnType<typeof prepare>[]) => {
-      sqlite.exec('BEGIN')
-      try {
-        const results = statements.map(statement => statement.execute())
-        sqlite.exec('COMMIT')
-        return results
-      } catch (error) {
-        sqlite.exec('ROLLBACK')
-        throw error
-      }
-    },
-  } as unknown as D1Database
-}
 
 const migration = readFileSync(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8')
 const stamp = '2026-12-01T00:00:00Z'

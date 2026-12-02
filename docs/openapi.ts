@@ -43,6 +43,10 @@ export default {
     '/api/v1/me/notifications/{id}':{patch:op('Account','Mark one notification read',[id('Notification ID')])},
     '/api/v1/me/notifications/read-all':{post:op('Account','Mark all notifications read')},
     '/api/v1/projects':{get:op('Developer','Accessible draft projects',pageQuery),post:op('Developer','Create a project draft',[],{type:'object',required:['id','internalId','name','summary','license'],properties:{id:{type:'string'},internalId:{type:'string'},name:{type:'string'},summary:{type:'string'},description:{type:'string'},license:{type:'string'},categories:{type:'array',items:{type:'string'}},tags:{type:'array',items:{type:'string'}}}},201)},
+    '/api/v1/projects/first-release':{post:op('Developer','Create project and queue its first version atomically',[],{
+      type:'object',required:['requestId','draft','release'],properties:{requestId:{type:'string',format:'uuid'},id:{type:'string'},
+      internalId:{type:'string'},draft:{type:'object',required:['name','summary','license']},release:{type:'object',required:['gameVersions','platforms']},turnstileToken:{type:'string'}}
+    },202)},
     '/api/v1/projects/{id}':{get:op('Developer','Draft, official versions, members, and submissions'),patch:op('Developer','Edit owned or maintained draft')},
     '/api/v1/projects/{id}/versions':{post:op('Developer','Submit a version for isolated validation and review',[],undefined,202)},
     '/api/v1/projects/{id}/submissions':{post:op('Developer','Submit metadata or transfer for review',[],undefined,202)},
@@ -51,9 +55,11 @@ export default {
     '/api/v1/projects/{id}/analytics':{get:op('Developer','Project download-request and favorite aggregates')},
     '/api/v1/submissions/{id}':{get:op('Submissions','Check own project submission or review status',[id('Submission ID')])},
     '/api/v1/submissions/{id}/accept-transfer':{post:op('Submissions','Accept a project ownership transfer',[id('Submission ID')])},
-    '/api/v1/uploads':{post:op('Developer','Start private package or image upload',[],{type:'object',required:['projectId','name','size','purpose','contentType']},201)},
+    '/api/v1/uploads':{post:op('Developer','Start private package or image upload',[],{type:'object',required:['name','size','purpose','contentType']},201)},
+    '/api/v1/uploads/{id}':{delete:op('Developer','Cancel an unused private upload',[id('Upload ID')])},
     '/api/v1/uploads/{id}/content':{put:op('Developer','Stage bounded raw upload bytes',[id('Upload ID')])},
     '/api/v1/uploads/{id}/complete':{post:op('Developer','Complete and fingerprint staged upload',[id('Upload ID')])},
+    '/api/v1/admin/publishing-readiness':{get:op('Administration','Check scoped GitHub staging access')},
     '/api/v1/admin/reviews':{get:op('Administration','Reviewer submission queue',[{name:'status',in:'query',schema:{type:'string'}},...pageQuery])},
     '/api/v1/admin/reviews/{id}/approve':{post:op('Administration','Approve, publish verified asset, and open Registry PR',[id('Submission ID')])},
     '/api/v1/admin/reviews/{id}/reject':{post:op('Administration','Reject with a required reviewer reason',[id('Submission ID')])},

@@ -101,7 +101,7 @@ const valueNames: Record<string, [string, string]> = {
   pending_review: ['Awaiting review', '待审核'], submitted: ['Submitted', '已提交'],
   in_review: ['In review', '审核中'], rejected: ['Rejected', '已拒绝'],
   failed: ['Failed', '失败'], publishing: ['Publishing', '发布中'],
-  pr_open: ['PR opened', 'PR 已创建'], merged: ['Merged', '已合并'],
+  pr_open: ['Publishing · Registry review', '发布中 · 注册中心审核'], merged: ['Publishing · awaiting signed index', '发布中 · 等待签名索引'],
   revoked: ['Revoked', '已撤销'], delisted: ['Delisted', '已下架'], archived: ['Archived', '已归档'], suspended: ['Suspended', '已停用'],
   operational: ['Operational', '运行正常'], ok: ['Operational', '运行正常'],
   degraded: ['Degraded', '部分异常'], partial: ['Partially configured', '部分配置'],

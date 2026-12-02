@@ -30,8 +30,8 @@ jobs:
     env:
       VALIDATION_SUBMISSION_ID: ${{ inputs.submission_id }}
       VALIDATION_ATTEMPT_ID: ${{ inputs.validation_id }}
-      VALIDATION_ORIGIN: ${{ vars.NCLR_VALIDATION_ORIGIN }}
-      REGISTRY_VALIDATOR_SHA: ${{ vars.NCLR_REGISTRY_VALIDATOR_SHA }}
+      VALIDATION_ORIGIN: ${{ vars.NCLR_VALIDATION_ORIGIN || 'https://mods.nclr.cc.cd' }}
+      REGISTRY_VALIDATOR_SHA: ${{ vars.NCLR_REGISTRY_VALIDATOR_SHA || 'c7d223cd7a7f796e5be76c80062a3bbd2b5f98cf' }}
     steps:
       - name: Check trusted validator revision
         shell: bash
@@ -50,7 +50,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: ${{ github.repository_owner }}/${{ vars.NCLR_REGISTRY_REPOSITORY || 'NCLR-ModRegistry' }}
-          ref: ${{ vars.NCLR_REGISTRY_VALIDATOR_SHA }}
+          ref: ${{ env.REGISTRY_VALIDATOR_SHA }}
           persist-credentials: false
           path: registry-validator
           sparse-checkout: |
@@ -67,7 +67,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/nclr-validator-python"
           "$RUNNER_TEMP/nclr-validator-python/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: \
             --target "$work/deps" -r registry-validator/requirements.lock
-          cargo build --locked --manifest-path registry-validator/tools/validator/Cargo.toml
+          rustup toolchain install 1.98.0 --profile minimal
+          cargo +1.98.0 build --locked --manifest-path registry-validator/tools/validator/Cargo.toml
           cp -r registry-validator/scripts/nclr_registry "$work/registry/scripts/"
           install -m 0755 registry-validator/tools/validator/target/debug/nclr-registry-validator "$work/registry/tools/validator/"
           install -m 0644 worker/github/validate_submission.py "$work/scanner.py"

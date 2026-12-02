@@ -185,9 +185,17 @@ async function installSnapshot(db: D1Database, catalog: z.infer<typeof catalogSc
     db.prepare('UPDATE registry_revisions SET loaded_at=? WHERE revision=? AND root_hash=?').bind(now,revision,hash),
     db.prepare(`UPDATE registry_sync_state SET active_revision=?,root_hash=?,root_etag=?,checked_at=?,synced_at=?,last_error=NULL
       WHERE id=1 AND active_revision=? AND active_revision<?`).bind(revision,hash,etag,now,now,activeRevision,revision),
-    db.prepare(`UPDATE submissions SET status='published',updated_at=CURRENT_TIMESTAMP
-      WHERE status IN ('pr_open','merged') AND (SELECT active_revision FROM registry_sync_state WHERE id=1)=? AND (
+    reconcileSubmissions(db,revision)
+  ])
+  return Boolean(result[1]?.meta.changes)
+}
+
+function reconcileSubmissions(db:D1Database,revision:number) {
+  return db.prepare(`UPDATE submissions SET status='published',updated_at=CURRENT_TIMESTAMP
+      WHERE (status IN ('pr_open','merged') OR (kind='version' AND status='publish_failed' AND json_extract(data,'$.approvedAt') IS NOT NULL)) AND (SELECT active_revision FROM registry_sync_state WHERE id=1)=? AND (
        (kind='version' AND EXISTS(SELECT 1 FROM project_versions v WHERE v.revision=? AND v.project_id=submissions.project_id
+         AND EXISTS(SELECT 1 FROM registry_projects r JOIN projects p ON p.id=r.id AND p.internal_id=r.internal_id
+           WHERE r.revision=v.revision AND p.id=v.project_id)
          AND v.version=submissions.version AND v.revoked_reason IS NULL AND json_extract(v.data,'$.file.sha256')=json_extract(submissions.checks,'$.sha256')))
        OR (kind='project' AND EXISTS(SELECT 1 FROM registry_projects p WHERE p.revision=? AND p.id=submissions.project_id
          AND p.internal_id=(SELECT internal_id FROM projects WHERE id=submissions.project_id)
@@ -197,8 +205,6 @@ async function installSnapshot(db: D1Database, catalog: z.infer<typeof catalogSc
        OR (kind='revocation' AND EXISTS(SELECT 1 FROM registry_revocations r WHERE r.revision=? AND r.project_id=submissions.project_id
          AND r.version=coalesce(submissions.version,'')))
       )`).bind(revision,revision,revision,revision)
-  ])
-  return Boolean(result[1]?.meta.changes)
 }
 
 export async function syncRegistry(env: Env, request: typeof fetch = fetch) {
@@ -224,8 +230,11 @@ export async function syncRegistry(env: Env, request: typeof fetch = fetch) {
         return {status:updated ? 'updated' as const : 'raced' as const,revision:root.revision}
       }
     }
-    await env.DB.prepare('UPDATE registry_sync_state SET checked_at=?,last_error=NULL WHERE id=1 AND active_revision=?')
-      .bind(new Date().toISOString(),state.active_revision).run()
+    await env.DB.batch([
+      env.DB.prepare('UPDATE registry_sync_state SET checked_at=?,last_error=NULL WHERE id=1 AND active_revision=?')
+        .bind(new Date().toISOString(),state.active_revision),
+      reconcileSubmissions(env.DB,state.active_revision)
+    ])
     return {status:'unchanged' as const,revision:state.active_revision}
   } catch (error) {
     const code = error instanceof Error && /^[a-z_]{3,40}$/.test(error.message) ? error.message : 'index_verification_failed'

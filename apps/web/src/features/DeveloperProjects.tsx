@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChartNoAxesColumn, FolderKanban, ImagePlus, Plus, UploadCloud, UsersRound } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ActionFeedback, Empty, ExternalLink, Failure, Field, InlineNotice, Loading, PageTitle, Pagination, Pill, ProjectIcon, RowList, Spinner } from '../components/ui'
 import { Turnstile, useChallenge } from '../components/Turnstile'
 import { apiBase, queryUrl, segment, useAction, useQuery } from '../lib/api'
@@ -26,7 +26,7 @@ function ProjectsList({ overview = false }: { overview?: boolean }) {
   return <>
     <PageTitle title={overview ? t('Developer center', '开发者中心') : t('Projects', '项目管理')}
       description={t('Manage drafts, releases, and review progress.', '管理草稿、版本和投稿审核进度。')}
-      actions={<Link className="button button-primary" to={`${dashboardPath}/new`}><Plus size={17} />{t('New project', '创建项目')}</Link>} />
+      actions={<Link className="button button-primary" to={`${dashboardPath}/new`}><Plus size={17} />{t('Publish a mod', '发布模组')}</Link>} />
     {overview && <IncomingTransfer />}
     {result.loading ? <Loading /> : result.error ? <Failure error={result.error} retry={result.retry} />
       : result.data?.length ? <>
@@ -82,7 +82,7 @@ function IncomingTransfer() {
 export function DashboardPage() { return <ProjectsList overview /> }
 export function ProjectsPage() { return <ProjectsList /> }
 
-function ProjectFields({ project, categories }: { project?: DraftProject; categories?: Category[] }) {
+function ProjectFields({ project, categories }: { project: DraftProject; categories?: Category[] }) {
   const { t, locale } = usePreferences()
   return <>
     <div className="form-grid">
@@ -90,17 +90,10 @@ function ProjectFields({ project, categories }: { project?: DraftProject; catego
       <Field label={t('License', '许可证')} hint={t('Use the license identifier for the project.', '填写项目许可证标识。')}>
         <input name="license" required maxLength={128} defaultValue={project?.license ?? ''} autoCapitalize="none" />
       </Field>
-      {!project ? <>
-        <Field label={t('Registry ID', '注册中心 ID')} hint={t('The permanent ID in your community URL.', '用于社区链接的永久项目 ID。')}>
-          <input name="id" required pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxLength={64} autoCapitalize="none" spellCheck={false} />
-        </Field>
-        <Field label={t('Internal mod ID', '模组内部 ID')} hint={t('Use the ID from horizon-mod.toml.', '使用 horizon-mod.toml 内的模组 ID。')}>
-          <input name="internalId" required maxLength={64} autoCapitalize="none" spellCheck={false} />
-        </Field>
-      </> : <dl className="key-values wide">
+      <dl className="key-values wide">
         <div><dt>{t('Registry ID', '注册中心 ID')}</dt><dd><code>{project.id}</code></dd></div>
         <div><dt>{t('Internal mod ID', '模组内部 ID')}</dt><dd><code>{project.internalId ?? '—'}</code></dd></div>
-      </dl>}
+      </dl>
     </div>
     <Field label={t('Summary', '简要介绍')}><input name="summary" required maxLength={240} defaultValue={project?.summary ?? ''} /></Field>
     <Field label={t('Description', '项目介绍')} hint={t('Markdown is supported.', '支持 Markdown。')}>
@@ -132,43 +125,6 @@ function projectFields(fields: FormData) {
     tags: listValue(fields.get('tags')),
     sourceUrl: String(fields.get('sourceUrl')).trim() || undefined, issuesUrl: String(fields.get('issuesUrl')).trim() || undefined,
   }
-}
-
-export function NewProjectPage() {
-  const { t } = usePreferences()
-  const { write } = useSession()
-  const categories = useQuery<Category[]>(`${apiBase}/categories`)
-  const action = useAction()
-  const challenge = useChallenge()
-  const navigate = useNavigate()
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!challenge.ready) return
-    const fields = new FormData(event.currentTarget)
-    void action.run(async () => {
-      try {
-        return await write<DraftProject>(`${apiBase}/projects`, {
-          method: 'POST',
-          json: { ...projectFields(fields), id: String(fields.get('id')).trim(), internalId: String(fields.get('internalId')).trim(), type: 'mod', turnstileToken: challenge.token },
-        })
-      } finally {
-        challenge.reset()
-      }
-    }, (project) => navigate(draftPath(project.id)))
-  }
-
-  return <>
-    <PageTitle title={t('Create a project', '创建项目')} description={t('Set up a draft for a native Horizon mod.', '为 Horizon 原生模组创建草稿。')}
-      back={{ to: dashboardPath, label: t('Projects', '项目管理') }} />
-    <form className="form-panel form-stack" onSubmit={submit}>
-      <ProjectFields categories={categories.data} />
-      <Turnstile {...challenge} action="project" />
-      <ActionFeedback action={action} />
-      <div className="action-row"><button className="button button-primary" disabled={action.pending || !challenge.ready} type="submit">{action.pending && <Spinner />}{t('Create project', '创建项目')}</button>
-        <Link className="button button-quiet" to={dashboardPath}>{t('Cancel', '取消')}</Link></div>
-    </form>
-  </>
 }
 
 function EditForm({ project, refresh }: { project: DraftProject; refresh: () => void }) {
@@ -268,6 +224,13 @@ function Submissions({ project }: { project: DraftProject }) {
   const selected = params.get('submission')
   const selectedResult = useQuery<Submission>(selected ? `${apiBase}/submissions/${segment(selected)}` : null)
   const entries = project.submissions ?? []
+  const state = selectedResult.data?.status
+  const refresh = selectedResult.retry
+  useEffect(() => {
+    if (!selected || !state || !['pending_scan', 'scanning', 'pending_review', 'publishing', 'pr_open', 'merged'].includes(state)) return
+    const timer = window.setInterval(() => { if (!document.hidden) refresh() }, 20_000)
+    return () => window.clearInterval(timer)
+  }, [refresh, selected, state])
 
   return <section className="panel content-panel form-stack">
     <div className="section-heading"><h2>{t('Versions and submissions', '版本与投稿')}</h2>
@@ -282,7 +245,11 @@ function Submissions({ project }: { project: DraftProject }) {
       <div className="section-heading"><h2>{t('Submission progress', '投稿进度')}</h2>
         <button className="button" type="button" onClick={selectedResult.retry}>{t('Refresh', '刷新')}</button></div>
       {selectedResult.loading ? <Loading rows={1} /> : selectedResult.error ? <Failure error={selectedResult.error} retry={selectedResult.retry} />
-        : selectedResult.data && <SubmissionDetails submission={selectedResult.data} showChecks />}
+        : selectedResult.data && <>
+          <SubmissionDetails submission={selectedResult.data} showChecks />
+          {selectedResult.data.kind === 'version' && ['rejected', 'checks_failed'].includes(selectedResult.data.status ?? '') &&
+            <Link className="button" to={`${draftPath(project.id)}/versions/new`}>{t('Submit a corrected version', '提交修正后的版本')}</Link>}
+        </>}
     </div>}
     {Boolean(project.versions?.length) && <Link className="action-link" to={`/mods/${segment(project.id)}/versions`}>{t('Published versions', '公开历史版本')}</Link>}
   </section>

@@ -1,4 +1,5 @@
 const base = new URL(process.argv[2] ?? 'https://mods.nclr.cc.cd')
+const publishing = process.argv.includes('--publishing')
 const checks = [
   ['/', ['html'], 200],
   ['/discover', ['html'], 200],
@@ -7,6 +8,7 @@ const checks = [
   ['/sitemap.xml', ['xml'], 200],
   ['/api/health', ['json'], 200],
   ['/api/v1/status', ['json'], 200],
+  ...(publishing ? [['/api/v1/config', ['json'], 200]] : []),
   ['/api/v1/categories', ['json'], 200],
   ['/api/v1/mods', ['json'], 200],
   ['/api/v1/not-an-endpoint', ['json'], 404]
@@ -20,6 +22,13 @@ for (const [path, types, expected] of checks) {
   if (path.startsWith('/api/')) {
     const body = await response.json()
     if (path === '/api/health' && body.data?.status !== 'ok') throw new Error('/api/health did not return status ok')
+    if (publishing && path === '/api/v1/status' && (body.data?.registry?.status !== 'operational' ||
+        body.data.registry.revision < 1 || body.data?.services?.staging !== 'github' || body.data?.services?.githubApp !== 'configured')) {
+      throw new Error('Publishing needs GitHub staging and an active verified Registry revision')
+    }
+    if (publishing && path === '/api/v1/config' && (body.data?.uploadEnabled !== true || body.data?.uploadMaxBytes !== 16 * 1024 * 1024)) {
+      throw new Error('Direct package uploads are unavailable or have an unexpected size limit')
+    }
     if (path.includes('not-an-endpoint') && !body.error?.code) throw new Error('API 404 did not use JSON error shape')
   }
   console.log(`${path} ${response.status} ${contentType}`)

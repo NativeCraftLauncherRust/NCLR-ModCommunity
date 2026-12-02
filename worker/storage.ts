@@ -7,6 +7,7 @@ export const packageLimit = 16 * 1024 * 1024
 export const mediaLimit = 1024 * 1024
 const commonHeaders = {'User-Agent':'NCLR-ModCommunity','X-GitHub-Api-Version':'2022-11-28'}
 const githubOptions = {}
+const assetName = (id:string, contentType:string) => id + (contentType.startsWith('image/') ? '.img' : '.hmod')
 const dropBody = async (response: Response) => { await response.body?.cancel().catch(() => {}) }
 const stagingTag = 'community-quarantine'
 const identifiers = /^[a-z0-9-]{36}$/
@@ -17,12 +18,14 @@ export interface StagingStorage {
   put(id: string, contentType: string, bytes: Uint8Array<ArrayBuffer>, digest: string): Promise<string>
   get(pointer: string, limit: number): Promise<Uint8Array<ArrayBuffer>>
   delete(pointer: string): Promise<void>
+  deletePending(id: string, contentType: string): Promise<void>
 }
 
 export function appEnabled(env: Env) {
   return Boolean(env.GITHUB_APP_ID && env.GITHUB_INSTALLATION_ID && env.GITHUB_APP_PRIVATE_KEY)
 }
-export const storageEnabled = (env: Env) => env.STORAGE_DRIVER === 'r2' ? Boolean(env.UPLOADS && env.MEDIA) : appEnabled(env)
+const githubDriver = (env:Env) => !env.STORAGE_DRIVER || env.STORAGE_DRIVER==='github'
+export const storageEnabled = (env: Env) => env.STORAGE_DRIVER === 'r2' ? Boolean(env.UPLOADS && env.MEDIA) : githubDriver(env) && appEnabled(env)
 
 async function stageRepo(env: Env) {
   const repo = env.GITHUB_STAGING_REPO ?? 'NCLR-ModStaging'
@@ -33,6 +36,11 @@ async function stageRepo(env: Env) {
     throw new ApiError(503,'staging_not_private','The upload service requires its designated private GitHub repository.')
   }
   return {token,path}
+}
+
+export async function checkGitHubStaging(env:Env) {
+  await stageRepo(env)
+  return {driver:'github',visibility:'private',contents:'write'} as const
 }
 
 async function stagingRelease(path: string, token: string) {
@@ -53,13 +61,32 @@ async function stagingRelease(path: string, token: string) {
 }
 
 function ghStorage(env: Env): StagingStorage {
+  let scoped:ReturnType<typeof stageRepo>|undefined
+  const repo = () => scoped ??= stageRepo(env)
+  type Asset = {id:number;name:string;size:number;digest?:string;state:string}
+  async function assets(path:string,token:string,releaseId:number) {
+    const results:Asset[] = []
+    for (let page=1;page<=10;page++) {
+      const items = await githubJson<Asset[]>(path+'/releases/'+releaseId+'/assets?per_page=100&page='+page,{token},githubOptions)
+      results.push(...items)
+      if (items.length<100) break
+    }
+    return results
+  }
+  async function remove(path:string,token:string,id:string|number) {
+    const response = await fetchNoRedirect('https://api.github.com'+path+'/releases/assets/'+id,{method:'DELETE',
+      headers:{...commonHeaders,Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)})
+    await dropBody(response)
+    if (!response.ok && response.status!==404) throw new ApiError(502,'staging_cleanup','GitHub could not remove an expired asset.')
+  }
+  let inventory:Promise<{path:string;token:string;assets:Asset[]}>|undefined
   return {
     async put(id,contentType,bytes,digest) {
       if (!identifiers.test(id)) throw new ApiError(400,'invalid_upload','The upload identifier is invalid.')
-      const {token,path} = await stageRepo(env)
+      const {token,path} = await repo()
       const release = await stagingRelease(path,token)
       if (!Number.isSafeInteger(release.id) || release.id <= 0) throw new ApiError(502,'staging_release','GitHub did not return the quarantine release.')
-      const name = id + (contentType.startsWith('image/') ? '.img' : '.hmod')
+      const name = assetName(id,contentType)
       const address = 'https://uploads.github.com' + path + '/releases/' + release.id + '/assets?name=' + encodeURIComponent(name)
       const response = await fetchNoRedirect(address,{method:'POST',headers:{...commonHeaders,Authorization:'Bearer '+token,
         Accept:'application/vnd.github+json','Content-Type':'application/octet-stream'},body:bytes,signal:AbortSignal.timeout(30000)})
@@ -76,20 +103,14 @@ function ghStorage(env: Env): StagingStorage {
       await dropBody(response)
       if (response.status === 422) {
         // Recover a completed upload whose response was lost. Only accept identical bytes.
-        for (let page=1;page<=5;page++) {
-          const assets = await githubJson<{id:number;name:string;size:number;digest?:string;state:string}[]>(
-            path+'/releases/'+release.id+'/assets?per_page=100&page='+page,{token},githubOptions)
-          const existing = assets.find(asset=>asset.name===name)
-          if (existing) {
-            if (Number.isSafeInteger(existing.id) && existing.id > 0 && existing.state==='starter') {
-              await fetchNoRedirect('https://api.github.com'+path+'/releases/assets/'+existing.id,{method:'DELETE',
-                headers:{...commonHeaders,Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)}).then(dropBody).catch(()=>{})
-              throw new ApiError(503,'staging_retry','GitHub reclaimed an incomplete upload. Please retry.')
-            }
-            if (existing.state==='uploaded' && existing.size===bytes.length && existing.digest==='sha256:'+digest) return 'gh:'+existing.id
-            throw new ApiError(409,'staging_conflict','The upload identifier is already in use.')
+        const existing = (await assets(path,token,release.id)).find(asset=>asset.name===name)
+        if (existing && Number.isSafeInteger(existing.id) && existing.id>0) {
+          if (existing.state==='starter') {
+            await remove(path,token,existing.id)
+            throw new ApiError(503,'staging_retry','GitHub reclaimed an incomplete upload. Please retry.')
           }
-          if (assets.length<100) break
+          if (existing.state==='uploaded' && existing.size===bytes.length && existing.digest==='sha256:'+digest) return 'gh:'+existing.id
+          throw new ApiError(409,'staging_conflict','The upload identifier is already in use.')
         }
       }
       throw new ApiError(502,'staging_upload','GitHub could not store the staged file.')
@@ -97,7 +118,7 @@ function ghStorage(env: Env): StagingStorage {
     async get(pointer,limit) {
       const asset = privateAsset.exec(pointer)?.[1]
       if (!asset) throw new ApiError(404,'upload_missing','The staged file is unavailable.')
-      const {token,path} = await stageRepo(env)
+      const {token,path} = await repo()
       const signal = AbortSignal.timeout(25000)
       let response = await fetch('https://api.github.com'+path+'/releases/assets/'+asset,{
         headers:{...commonHeaders,Authorization:'Bearer '+token,Accept:'application/octet-stream'},redirect:'manual',signal})
@@ -122,11 +143,24 @@ function ghStorage(env: Env): StagingStorage {
     async delete(pointer) {
       const asset = privateAsset.exec(pointer)?.[1]
       if (!asset) return
-      const {token,path} = await stageRepo(env)
-      const response = await fetchNoRedirect('https://api.github.com'+path+'/releases/assets/'+asset,{method:'DELETE',
-        headers:{...commonHeaders,Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)})
-      await dropBody(response)
-      if (!response.ok && response.status!==404) throw new ApiError(502,'staging_cleanup','GitHub could not remove an expired asset.')
+      const {token,path} = await repo()
+      await remove(path,token,asset)
+    },
+    async deletePending(id,contentType) {
+      if (!identifiers.test(id)) return
+      inventory ??= (async () => {
+        const {path,token} = await repo()
+        try {
+          const release = await githubJson<{id:number}>(path+'/releases/tags/'+stagingTag,{token},githubOptions)
+          return {path,token,assets:await assets(path,token,release.id)}
+        } catch (error) {
+          if (!(error instanceof Error) || !('status' in error) || error.status!==404) throw error
+          return {path,token,assets:[]}
+        }
+      })()
+      const found = await inventory
+      const asset = found.assets.find(item=>item.name===assetName(id,contentType))
+      if (asset && Number.isSafeInteger(asset.id) && asset.id>0) await remove(found.path,found.token,asset.id)
     }
   }
 }
@@ -149,11 +183,15 @@ function r2Storage(bucket: R2Bucket): StagingStorage {
     async delete(pointer) {
       const key = r2Object.exec(pointer)?.[1]
       if (key) await bucket.delete(key)
+    },
+    async deletePending(id) {
+      if (identifiers.test(id)) await bucket.delete('staged/'+id)
     }
   }
 }
 
 export function stagingStorage(env: Env, pointer?: string) {
+  if (!pointer && env.STORAGE_DRIVER!=='r2' && !githubDriver(env)) throw new ApiError(503,'storage_unavailable','Upload storage has not been configured.')
   const useR2 = pointer ? pointer.startsWith('r2:') : env.STORAGE_DRIVER === 'r2'
   if (useR2 && env.UPLOADS) return r2Storage(env.UPLOADS)
   if (!useR2 && appEnabled(env)) return ghStorage(env)
