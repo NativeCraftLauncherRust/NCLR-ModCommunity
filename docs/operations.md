@@ -64,7 +64,7 @@ npm ci
 npm run typecheck
 npm test
 npm run lint
-npm run build
+npm run build:legacy
 npm run deploy
 ```
 

@@ -1,33 +1,19 @@
-# NCLR Mods community
+# NCLR Mods
 
-The community site and versioned API for native NCLR/Horizon `.hmod` mods. The public catalog is generated from the signed [NCLR Mod Registry](https://github.com/NativeCraftLauncherRust/NCLR-ModRegistry) index. This repository contains the React application, Hono Worker, D1 migrations, submission and review flows, and deployment automation.
-
-## Local development
-
-Use Node.js 24.22 or later and install dependencies from the lockfile.
+NCLR Mods V2 使用 Node.js 24、Hono、SQLite WAL 和本地文件存储，把现有 Astro 官网和独立 React 社区接入同一个本地入口。
 
 ```sh
 npm ci
-npm run typecheck
-npm test
-npm run lint
-npm run build
+npm run dev
+npm run admin:create -- local-admin
 ```
 
-`cf dev` runs the Vite application and the Worker locally. Database tests use the migration files directly. Production uses Worker Static Assets and D1 in the same Worker; R2 is optional and disabled for the current deployment.
+在另一终端交互执行管理员命令。使用 npm run build:all 构建官网与社区，使用 sh scripts/v2/prepare-registry.sh 准备固定版本扫描器。
 
-## Publishing storage
+- [社区首页](http://localhost:8080/mods/) · [创作者中心](http://localhost:8080/mods/dashboard/) · [管理后台](http://localhost:8080/mods/admin/)
+- [官网](http://localhost:8080/) · [启动器下载](http://localhost:8080/download/)
+- [开发文档](http://localhost:8080/docs/community/) · [OpenAPI](http://localhost:8080/docs/community/openapi.json)
+- [进度](PROGRESS-V2.md) · [本地验收](docs/acceptance-v2.md) · [运行与运维](docs/operations-v2.md) · [App 集成](docs/app-v2.md)
+- [旧版实施记录](PROGRESS.md) · [旧 Worker 运维](docs/operations.md)
 
-Reviewed `.hmod` files are attached to immutable GitHub Releases in `NCLR-ModAssets`. Icons and screenshots are SHA-256-addressed files in that public repository and Registry metadata pins an immutable commit. Unreviewed packages stay in private Release assets in `NCLR-ModStaging`. GitHub App installation tokens are short lived and scoped to one repository operation. GitHub archives are retained according to the repository and release retention policy; the staging objects are removed through the scheduled cleanup workflow.
-
-## Resources and documentation
-
-- [OpenAPI specification](docs/openapi.ts) is served at `/api/v1/openapi.json`.
-- [Deployment and operations](docs/operations.md) describes secrets, migrations, rollback, backups, and the current infrastructure limits.
-- [Progress record](PROGRESS.md) separates implemented behavior from production checks and remaining external setup.
-
-## Security
-
-Uploads are bounded and verified by file magic, ZIP structure, manifest, hashes and a separate constrained GitHub Actions check. The service never executes submitted WASM. Registry signature and rollback checks are mandatory before a snapshot is activated. Code hashes and review establish provenance and integrity, not a guarantee that a mod is safe to run.
-
-Do not commit credentials. Report security concerns privately to the organization maintainers; ordinary project bugs and licensing reports use the issue and reporting entry points on the community site.
+执行 npm run typecheck、npm run lint、npm test、npm run build 验证代码。npm run test:e2e 使用独立数据库与存储。需要 Playwright Chromium、固定 Registry 扫描器及真实 .hmod。默认测试包来自相邻 NCLR 仓库的 fixtures/wasm-smoke/wasm_smoke.hmod，或用 NCLR_TEST_FIXTURE 指定。设置 NCLR_TEST_WEBKIT=1 增加 iPhone 与 iPad 的 WebKit 视口检查。

@@ -1,0 +1,20 @@
+[Unit]
+Description=Encrypted NCLR Mods incremental backup
+ConditionPathIsMountPoint=/mnt/nclr-offsite
+
+[Service]
+Type=oneshot
+User=nclr
+Group=nclr
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/nclr/private/community.env
+WorkingDirectory=/opt/nclr/current/community
+ExecStart=/usr/local/bin/node scripts/v2/backup.ts create /mnt/nclr-offsite
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/nclr/data /mnt/nclr-offsite
+UMask=0077
+Nice=10
+MemoryMax=512M

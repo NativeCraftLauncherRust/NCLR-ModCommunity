@@ -1,0 +1,32 @@
+[Unit]
+Description=NCLR Mods Community API
+After=network.target
+
+[Service]
+Type=simple
+User=nclr
+Group=nclr
+SupplementaryGroups=nclr-files
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/nclr/private/community.env
+WorkingDirectory=/opt/nclr/current/community
+ExecStart=/usr/local/bin/node server/main.ts
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=20s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/opt/nclr/data
+UMask=0077
+MemoryHigh=384M
+MemoryMax=576M
+TasksMax=48
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,149 @@
+import { Link,useLocation,useSearchParams } from 'react-router-dom'
+import type { FormEvent,ReactNode } from 'react'
+import { api,bytes,type Category,type Paged,type Version } from './api'
+import { useApp } from './context'
+import { DateText,Empty,Head,Pagination,Pending,Rich,SubmitState,useAction,useData } from './ui'
+import { Status } from './workspace'
+
+type RecordRow={id:string;[key:string]:unknown}
+type Review=Version&{slug:string;projectName:string;internalId:string;username:string;submitter:string}
+type Overview={metrics:Record<string,number>;free:number;reserve:number;objectLimit:number;stageLimit:number;worker:string|null;
+  backup:string|null;integrity:string|null;features:Record<string,boolean>}
+const sections=[
+  ['overview','概览','Overview'],['reviews','模组审核','Reviews'],['users','用户','Users'],['projects','项目','Projects'],['versions','版本','Versions'],
+  ['reports','举报','Reports'],['collections','合集推荐','Featured collections'],['comments','评论','Comments'],['posts','动态','Activity'],['taxonomy','分类与标签','Taxonomy'],
+  ['announcements','公告','Announcements'],['storage','文件存储','Storage'],['jobs','后台任务','Jobs'],['audit','审计','Audit'],['health','健康状态','Health'],
+] as const
+const reviewSections=['overview','reviews','reports','comments','posts']
+const featuredFields:Record<string,string[]>={collections:['title','username','active','featured'],users:['username','displayName','roles','disabled','deletionRequested'],projects:['slug','status','featured'],
+  versions:['slug','version','status'],reports:['kind','target','reason','status','resolution'],comments:['username','body','status'],posts:['kind','username','body','status'],
+  storage:['hash','size','referencesCount'],jobs:['kind','target','state','attempts','error'],audit:['action','target','actor','data'],announcements:['title','body','active']}
+const fieldNames:Record<string,[string,string]>={username:['用户名','Username'],displayName:['显示名称','Display name'],roles:['角色','Roles'],
+  disabled:['已停用','Disabled'],deletionRequested:['删除申请','Deletion request'],slug:['项目','Project'],status:['状态','Status'],featured:['推荐位置','Feature position'],
+  version:['版本','Version'],kind:['类型','Type'],target:['目标','Target'],reason:['原因','Reason'],resolution:['处理结果','Resolution'],body:['内容','Content'],
+  hash:['SHA-256','SHA-256'],size:['大小','Size'],referencesCount:['引用数','References'],state:['状态','State'],attempts:['尝试次数','Attempts'],
+  error:['错误','Error'],action:['操作','Action'],actor:['操作人','Actor'],data:['记录','Record'],title:['标题','Title'],active:['启用','Active']}
+function ConfirmForm({children,onSubmit,label}:{children?:ReactNode;onSubmit:(f:FormData)=>Promise<unknown>;label?:string}) {
+  const {t}=useApp(),action=useAction()
+  return <form className="stack separated" onSubmit={(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();const data=new FormData(e.currentTarget);void action.call(()=>onSubmit(data))}}>
+    {children}<label className="check"><input type="checkbox" required/>{t('确认执行此操作','Confirm this action')}</label>
+    <button className="primary" type="submit" disabled={action.busy}>{label??t('应用','Apply')}</button><SubmitState action={action}/></form>
+}
+function Reason(){const {t}=useApp();return <label>{t('操作原因','Reason')}<textarea name="reason" required minLength={3} maxLength={1000}/></label>}
+function OverviewPage({canAdmin}:{canAdmin:boolean}) {
+  const {t}=useApp(),request=useData<Overview>('/admin/overview')
+  const metrics:Record<string,[string,string]>={users:['账户','Accounts'],projects:['公开项目','Public projects'],pending:['待审核','Pending review'],reports:['未处理举报','Open reports'],
+    objects:['模组文件','Mod files'],media:['媒体文件','Media'],stagingReservations:['暂存预留','Staging reserved']}
+  const flags:Record<string,[string,string]>={registration:['注册','Registration'],comments:['评论和回复','Comments and replies'],posts:['用户动态','User activity'],
+    feedback:['问题反馈','Feedback'],maintenance:['维护模式','Maintenance mode']}
+  return <Pending {...request}>{request.data&&<><div className="metric-grid">{Object.entries(request.data.metrics).map(([key,num])=>
+    <div key={key}><span>{t(...(metrics[key]??[key,key]))}</span><strong>{['objects','media','stagingReservations'].includes(key)?bytes(num):num}</strong></div>)}</div>
+    <section className="settings-grid"><div className="panel"><h2>{t('服务与存储','Service and storage')}</h2><dl className="info-pairs">
+      <div><dt>{t('可用磁盘','Free disk space')}</dt><dd>{bytes(request.data.free)}</dd></div>
+      <div><dt>{t('安全预留','Disk reserve')}</dt><dd>{bytes(request.data.reserve)}</dd></div>
+      <div><dt>{t('正式文件预算','Published object budget')}</dt><dd>{bytes(request.data.objectLimit)}</dd></div>
+      <div><dt>{t('暂存预算','Staging budget')}</dt><dd>{bytes(request.data.stageLimit)}</dd></div>
+      <div><dt>{t('执行器心跳','Worker heartbeat')}</dt><dd><DateText value={request.data.worker}/></dd></div>
+      <div><dt>{t('最近验证的备份','Last verified backup')}</dt><dd>{request.data.backup?<DateText value={request.data.backup}/>:t('暂无记录','No record')}</dd></div>
+      <div><dt>{t('存储完整性检查','Storage integrity')}</dt><dd><code>{request.data.integrity??t('暂无记录','No record')}</code></dd></div></dl></div>
+      <div className="panel"><h2>{t('功能开关','Feature switches')}</h2>
+        {Object.entries(request.data.features).map(([key,enabled])=><details key={key} className="separated">
+          <summary>{t(...(flags[key]??[key,key]))} · {enabled?t('已开启','On'):t('已关闭','Off')}</summary>
+          {canAdmin&&<ConfirmForm label={enabled?t('关闭','Disable'):t('开启','Enable')} onSubmit={async()=>{
+            await api('/admin/features',{method:'PATCH',data:{key,enabled:!enabled,confirm:true}});request.reload()
+          }}/>}</details>)}</div></section></>}</Pending>
+}
+function Reviews() {
+  const {t}=useApp(),[query,setQuery]=useSearchParams(),status=query.get('status')??'pending',request=useData<Paged<Review>>('/admin/reviews?'+query.toString())
+  return <><div className="inline-form"><label>{t('审核状态','Review status')}<select value={status} onChange={e=>setQuery({status:e.currentTarget.value})}>
+    {['pending','published','changes','rejected','revoked','archived'].map(key=><option key={key} value={key}>{({pending:t('待审核','Pending'),published:t('已发布','Published'),
+      changes:t('需补充','Changes requested'),rejected:t('已拒绝','Rejected'),revoked:t('已撤销','Revoked'),archived:t('已归档','Archived')} as Record<string,string>)[key]}</option>)}</select></label></div>
+    <Pending {...request}>{request.data&&<>{request.data.items.length?<div className="stack">{request.data.items.map(x=><article className="panel" key={x.id}>
+      <div className="section-heading"><h2>{x.projectName} <code>{x.version}</code></h2><Status value={x.status}/></div>
+      <div className="metadata"><code>{x.internalId}</code><Link to={'/user/'+x.username}>@{x.username}</Link><span>{t('投稿者','Submitter')} @{x.submitter}</span>
+        <span>Horizon {x.api}</span><span>{x.platforms.join(', ')}</span><span>{bytes(x.file.size)}</span></div>
+      <p className="break"><code>{x.file.sha256}</code></p><Rich text={x.changelog}/>{x.note&&<p>{x.note}</p>}
+      <details><summary>{t('通过静态检查的元数据','Static validation metadata')}</summary><pre>{JSON.stringify(x.manifest,null,2)}</pre></details>
+      {x.status==='pending'&&<ConfirmForm label={t('提交审核结果','Submit review')} onSubmit={async data=>{
+        await api('/admin/reviews/'+x.id,{method:'POST',data:{decision:data.get('decision'),note:data.get('reason'),confirm:true}});request.reload()
+      }}><label>{t('审核决定','Decision')}<select name="decision"><option value="approve">{t('通过','Approve')}</option>
+        <option value="reject">{t('拒绝','Reject')}</option><option value="changes">{t('要求补充','Request changes')}</option></select></label><Reason/></ConfirmForm>}
+    </article>)}</div>:<Empty>{t('这个队列暂无投稿','No submissions in this queue')}</Empty>}<Pagination data={request.data}/></>}</Pending></>
+}
+function Taxonomy() {
+  const {t,lang}=useApp(),req=useData<{items:Category[];tags:{id:string;label:string}[]}>('/categories')
+  return <section className="settings-grid"><div className="panel"><Pending {...req}>{req.data&&<>
+    <h2>{t('分类','Categories')}</h2><ul className="plain-list">{req.data.items.map(c=><li key={c.id}><code>{c.id}</code>{lang==='zh'?c.nameZh:c.name}</li>)}</ul>
+    <h2>{t('标签','Tags')}</h2><ul className="plain-list">{req.data.tags.map(c=><li key={c.id}><code>{c.id}</code>{c.label}</li>)}</ul></>}</Pending></div>
+    <div className="panel"><h2>{t('新增或编辑','Add or edit')}</h2><ConfirmForm onSubmit={async f=>{
+      await api('/admin/taxonomy/'+f.get('kind')+'/'+encodeURIComponent(String(f.get('id'))),{method:'PUT',data:{name:f.get('name'),nameZh:f.get('nameZh')||undefined,confirm:true}})
+      req.reload()
+    }}><label>{t('类型','Type')}<select name="kind"><option value="categories">{t('分类','Category')}</option><option value="tags">{t('标签','Tag')}</option></select></label>
+      <label>ID<input name="id" required/></label><label>{t('英文名称','English name')}<input name="name" required maxLength={80}/></label>
+      <label>{t('中文名称','Chinese name')}<input name="nameZh" maxLength={80}/></label></ConfirmForm></div></section>
+}
+function DataPage({section,superadmin}:{section:string;superadmin:boolean}) {
+  const {t}=useApp(),[query]=useSearchParams(),request=useData<Paged<RecordRow>>('/admin/'+section+'?'+query.toString())
+  const actions=(x:RecordRow)=>{
+    const patch=async(data:object)=>{await api('/admin/'+section+'/'+x.id,{method:'PATCH',data:{...data,confirm:true}});request.reload()}
+    if(section==='users'&&superadmin)return <ConfirmForm onSubmit={f=>patch({roles:f.getAll('roles'),disabled:f.has('disabled'),reason:f.get('reason')})}>
+      <fieldset><legend>{t('角色','Roles')}</legend>{[['creator','创作者','Creator'],['reviewer','审核员','Reviewer'],['admin','管理员','Administrator']].map(([r,zh,en])=>
+        <label className="check" key={r}><input type="checkbox" name="roles" value={r} defaultChecked={String(x.roles??'').split(',').includes(r)}/>{t(zh,en)}</label>)}</fieldset>
+      <label className="check"><input type="checkbox" name="disabled" defaultChecked={!!x.disabled}/>{t('停用账号','Disable account')}</label><Reason/></ConfirmForm>
+    if(section==='collections')return <ConfirmForm onSubmit={f=>patch({featured:f.get('featured')===''?null:Number(f.get('featured')),reason:f.get('reason')})}>
+      <label>{t('首页推荐位置，留空移除','Featured position, blank to remove')}<input name="featured" type="number" min="0" max="1000" defaultValue={String(x.featured??'')}/></label><Reason/></ConfirmForm>
+    if(section==='projects')return <ConfirmForm onSubmit={f=>patch({status:f.get('status')||undefined,featured:f.get('featured')===''?null:Number(f.get('featured')),reason:f.get('reason')})}>
+      <label>{t('公开状态','Visibility')}<select name="status"><option value="">{t('保持当前状态','Keep current status')}</option>
+        <option value="published">{t('公开','Published')}</option><option value="unlisted">{t('不公开','Unlisted')}</option>
+        <option value="archived">{t('归档','Archive')}</option><option value="revoked">{t('撤销项目','Revoke project')}</option></select></label>
+      <label>{t('首页推荐位置，留空移除','Featured position, blank to remove')}<input name="featured" type="number" min="0" max="1000" defaultValue={String(x.featured??'')}/></label><Reason/></ConfirmForm>
+    if(section==='versions'&&['published','archived'].includes(String(x.status)))return <ConfirmForm label={t('撤销版本','Revoke version')} onSubmit={async f=>{
+      await api('/admin/versions/'+x.id+'/revoke',{method:'POST',data:{reason:f.get('reason'),confirm:true}});request.reload()
+    }}><Reason/></ConfirmForm>
+    if(['reports','posts','comments'].includes(section))return <ConfirmForm onSubmit={f=>patch({status:f.get('status'),reason:f.get('reason')})}>
+      <label>{t('处理状态','Moderation status')}<select name="status">{(section==='reports'?[['resolved','处理完成','Resolved'],['dismissed','驳回','Dismissed']]:
+        [['hidden','隐藏','Hidden'],['visible','公开','Visible']]).map(([k,zh,en])=><option key={k} value={k}>{t(zh,en)}</option>)}</select></label><Reason/></ConfirmForm>
+    if(section==='jobs'&&x.state==='failed')return <ConfirmForm label={t('重试任务','Retry job')} onSubmit={async()=>{
+      await api('/admin/jobs/'+x.id+'/retry',{method:'POST',data:{confirm:true}});request.reload()
+    }}/>
+    if(section==='announcements')return <Announcement item={x} reload={request.reload}/>
+  }
+  return <>
+    {section==='jobs'&&<details className="panel"><summary>{t('创建任务','Queue a job')}</summary><ConfirmForm onSubmit={async f=>{
+      await api('/admin/jobs',{method:'POST',data:{kind:f.get('kind'),confirm:true}});request.reload()
+    }}><label>{t('任务','Job')}<select name="kind"><option value="integrity">{t('文件一致性检查','Storage integrity')}</option>
+      <option value="registry">{t('生成签名索引','Generate signed index')}</option></select></label></ConfirmForm></details>}
+    {section==='announcements'&&<details className="panel"><summary>{t('新增公告','New announcement')}</summary><Announcement reload={request.reload}/></details>}
+    <Pending {...request}>{request.data&&<>{request.data.items.length?<div className="admin-list">{request.data.items.map(x=><article className="panel" key={x.id}>
+      <dl className="info-pairs">{(featuredFields[section]??[]).map(key=><div key={key}><dt>{t(...(fieldNames[key]??[key,key]))}</dt>
+        <dd className={['hash','data','body'].includes(key)?'break':undefined}>{key==='size'?bytes(Number(x[key])):String(x[key]??'—')}</dd></div>)}</dl>
+      {actions(x)}</article>)}</div>:<Empty/>}<Pagination data={request.data}/></>}</Pending>
+  </>
+}
+function Announcement({item,reload}:{item?:RecordRow;reload:()=>void}) {
+  const {t}=useApp()
+  return <ConfirmForm label={t('保存公告','Save announcement')} onSubmit={async f=>{
+    await api('/admin/announcements/'+(item?.id??'new'),{method:'PUT',data:{title:f.get('title'),body:f.get('body'),active:f.has('active'),notify:f.has('notify'),confirm:true}});reload()
+  }}><label>{t('标题','Title')}<input name="title" defaultValue={String(item?.title??'')} required maxLength={100}/></label>
+    <label>{t('内容','Message')}<textarea name="body" defaultValue={String(item?.body??'')} required maxLength={8000}/></label>
+    <label className="check"><input name="active" type="checkbox" defaultChecked={!!item?.active}/>{t('在首页显示','Show on home')}</label><label className="check"><input name="notify" type="checkbox"/>{t('发送一次站内通知','Send an inbox notice once')}</label></ConfirmForm>
+}
+function Health() {
+  const {t}=useApp(),request=useData<{node:string;uptime:number;memory:number;database:unknown;migrations:unknown[]}>('/admin/health')
+  return <Pending {...request}>{request.data&&<div className="panel"><dl className="info-pairs">
+    <div><dt>Node.js</dt><dd>{request.data.node}</dd></div><div><dt>{t('已运行','Uptime')}</dt><dd>{Math.floor(request.data.uptime)} s</dd></div>
+    <div><dt>{t('常驻内存','RSS memory')}</dt><dd>{bytes(request.data.memory)}</dd></div>
+    <div><dt>{t('数据库','Database')}</dt><dd><code>{JSON.stringify(request.data.database)}</code></dd></div></dl>
+    <details><summary>{t('已执行迁移','Applied migrations')}</summary><pre>{JSON.stringify(request.data.migrations,null,2)}</pre></details></div>}</Pending>
+}
+export function Admin() {
+  const {t,session}=useApp(),loc=useLocation(),section=loc.pathname.split('/').filter(Boolean)[1]??'overview'
+  const superadmin=session?.user?.roles.includes('superadmin')??false
+  const canAdmin=superadmin||!!session?.user?.roles.includes('admin')
+  const tabs=sections.filter(([key])=>canAdmin||reviewSections.includes(key))
+  if(!tabs.some(([key])=>key===section))return <><Head title={t('访问受限','Access restricted')}/><Empty/></>
+  return <><Head title={t('管理后台','Administration')}/><nav className="tab-strip admin-tabs" aria-label={t('管理模块','Administration sections')}>
+    {tabs.map(([key,zh,en])=><Link aria-current={key===section?'page':undefined} key={key} to={'/admin/'+(key==='overview'?'':key)}>{t(zh,en)}</Link>)}</nav>
+    {section==='overview'?<OverviewPage canAdmin={canAdmin}/>:section==='reviews'?<Reviews/>:section==='health'?<Health/>:section==='taxonomy'?<Taxonomy/>:
+      <DataPage key={section} section={section} superadmin={superadmin}/>}</>
+}

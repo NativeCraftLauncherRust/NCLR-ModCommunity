@@ -1,0 +1,34 @@
+[Unit]
+Description=NCLR Mods Persistent Job Runner
+After=nclr-community.service
+
+[Service]
+Type=simple
+User=nclr
+Group=nclr
+SupplementaryGroups=nclr-files
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/nclr/private/community.env
+WorkingDirectory=/opt/nclr/current/community
+ExecStart=/usr/local/bin/node server/jobs/runner.ts
+Restart=on-failure
+RestartSec=4s
+TimeoutStopSec=145s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/opt/nclr/data
+UMask=0077
+MemoryHigh=512M
+MemoryMax=768M
+CPUQuota=110%
+TasksMax=40
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,81 @@
+# Include in the HTTP scope after adapting this file to the existing Nginx installation.
+limit_req_zone $binary_remote_addr zone=nclr_api_rate:10m rate=18r/s;
+limit_conn_zone $binary_remote_addr zone=nclr_client_download:10m;
+limit_conn_zone $server_name zone=nclr_total_download:1m;
+map $request_uri $nclr_version_id {
+    default "";
+    ~^/files/(?<nclr_requested_version>[a-z0-9-]+)(?:\?|$) $nclr_requested_version;
+}
+map $time_iso8601 $nclr_log_day {
+    "~^(?<nclr_transfer_day>\d{4}-\d{2}-\d{2})" $nclr_transfer_day;
+}
+log_format nclr_transfer escape=json '{"version":"$nclr_version_id","status":$status,"method":"$request_method","bytes":$body_bytes_sent,"completion":"$request_completion","day":"$nclr_log_day"}';
+
+server {
+    listen 443 ssl;
+    server_name ${NCLR_DOMAIN};
+    ssl_certificate ${NCLR_CERT_CHAIN};
+    ssl_certificate_key ${NCLR_CERT_KEY};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    client_max_body_size 16m;
+    client_body_timeout 20s;
+    send_timeout 35s;
+
+    location = /healthz { return 404; }
+
+    location ^~ /api/ {
+        limit_req zone=nclr_api_rate burst=36 nodelay;
+        limit_req_status 429;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 185s;
+        proxy_set_header Host $host;
+        proxy_set_header X-NCLR-Client $remote_addr;
+        proxy_pass http://127.0.0.1:${NCLR_PORT};
+        access_log off;
+    }
+
+    location ^~ /files/ {
+        limit_conn nclr_client_download 4;
+        limit_conn nclr_total_download 16;
+        limit_conn_status 429;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-NCLR-Client $remote_addr;
+        proxy_set_header Range $http_range;
+        proxy_set_header If-Range $http_if_range;
+        proxy_pass http://127.0.0.1:${NCLR_PORT};
+        access_log /opt/nclr/logs/downloads.jsonl nclr_transfer;
+    }
+
+    location ~ "^/__nclr_objects/(?<first>[a-f0-9]{2})/(?<second>[a-f0-9]{2})/(?<object>[a-f0-9]{64})\.hmod$" {
+        internal;
+        alias /opt/nclr/data/storage/objects/$first/$second/$object.hmod;
+        limit_conn nclr_client_download 4;
+        limit_conn nclr_total_download 16;
+        limit_conn_status 429;
+        limit_rate_after 256k;
+        limit_rate 172k;
+        max_ranges 1;
+        sendfile on;
+        types {}
+        default_type application/octet-stream;
+        etag off;
+        add_header ETag '"$object"' always;
+        add_header Cache-Control "private, no-store" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        access_log /opt/nclr/logs/downloads.jsonl nclr_transfer;
+    }
+
+    location / {
+        proxy_set_header Host $host;
+        proxy_set_header X-NCLR-Client $remote_addr;
+        proxy_pass http://127.0.0.1:${NCLR_PORT};
+        access_log off;
+    }
+}

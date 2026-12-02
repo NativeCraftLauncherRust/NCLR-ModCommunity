@@ -34,3 +34,9 @@ jobs:
         run: npm run lint -- --max-warnings=0
       - name: Build
         run: npm run build
+      - name: Archive the production Web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: nclr-mods-v2-web
+          path: apps/community/dist/
+          if-no-files-found: error

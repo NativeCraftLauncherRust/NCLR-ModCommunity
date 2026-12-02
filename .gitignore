@@ -6,9 +6,16 @@ dist/
 !.dev.vars.example
 .env*
 !.env.example
+!.env.v2.example
 coverage/
 playwright-report/
 test-results/
 .DS_Store
 *.pem
 *.key
+
+.v2-local/
+.env.local
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
