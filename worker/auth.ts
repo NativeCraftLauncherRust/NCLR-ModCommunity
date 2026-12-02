@@ -67,6 +67,20 @@ const profileSchema = z.object({
 })
 const githubApiHeaders = {Accept: 'application/vnd.github+json', 'User-Agent': 'NCLR-Mod-Community', 'X-GitHub-Api-Version': '2022-11-28'}
 
+// Only log a fixed stage and error class. Never log OAuth URLs, code, state,
+// response bodies, credentials or access tokens.
+async function oauthStage<T>(c: Ctx, stage: string, operation: () => Promise<T>): Promise<T> {
+  try { return await operation() }
+  catch (error) {
+    if (error instanceof ApiError) throw error
+    console.error(JSON.stringify({component:'oauth', stage, requestId:c.get('requestId'),
+      type:error instanceof Error ? error.name : 'unknown'}))
+    const upstream = stage === 'token_exchange' || stage === 'profile_fetch'
+    throw new ApiError(upstream ? 502 : 503, 'oauth_' + stage,
+      upstream ? 'GitHub sign-in could not be completed. Start sign-in again.' : 'Sign-in storage is temporarily unavailable. Start sign-in again.')
+  }
+}
+
 export const auth = router()
 auth.use('*', async (c, next) => { c.header('Cache-Control','no-store'); await next() })
 auth.get('/github/start', async c => {
@@ -96,42 +110,51 @@ auth.get('/github/callback', async c => {
   setCookie(c, stateCookie, '', { ...cookie, maxAge: 0 })
   if (!/^[A-Za-z0-9_-]{43}$/.test(state) || !safeEqual(state, received)) throw new ApiError(400, 'oauth_state', 'The sign-in state has expired. Start sign-in again.')
   const hash = await hmac(c.env.SESSION_SECRET!, 'state:' + state)
-  const flow = await c.env.DB.prepare('DELETE FROM oauth_flows WHERE state_hash=? AND expires_at>unixepoch() RETURNING verifier,return_path')
-    .bind(hash).first<{verifier: string; return_path: string}>()
+  const flow = await oauthStage(c, 'state_consume', () => c.env.DB.prepare('DELETE FROM oauth_flows WHERE state_hash=? AND expires_at>unixepoch() RETURNING verifier,return_path')
+    .bind(hash).first<{verifier: string; return_path: string}>())
   if (!flow) throw new ApiError(400, 'oauth_state', 'The sign-in state has expired. Start sign-in again.')
   if (c.req.query('error') || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) return c.redirect('/login?error=github_denied', 303)
-  const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
-    method:'POST', headers: {Accept:'application/json'}, redirect:'error', signal:AbortSignal.timeout(8000),
+  const token = await oauthStage(c, 'token_exchange', async () => {
+    const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
+    method:'POST', headers: {Accept:'application/json','User-Agent':'NCLR-Mod-Community','Content-Type':'application/x-www-form-urlencoded'}, redirect:'error', signal:AbortSignal.timeout(15000),
     body: new URLSearchParams({client_id:c.env.GITHUB_OAUTH_CLIENT_ID!,client_secret:c.env.GITHUB_OAUTH_CLIENT_SECRET!,code,
       redirect_uri:callbackUrl(c),code_verifier:flow.verifier})
   })
-  const token = z.object({access_token:z.string().min(12).max(512),token_type:z.string().toLowerCase().refine(t=>t==='bearer')}).safeParse(await tokenResponse.json())
-  if (!tokenResponse.ok || !token.success) throw new ApiError(502,'oauth_exchange','GitHub could not verify this sign-in.')
-  const profileResponse = await fetch('https://api.github.com/user', {
-    headers:{...githubApiHeaders,Authorization:'Bearer '+token.data.access_token},redirect:'error',signal:AbortSignal.timeout(8000)
+    const token = z.object({access_token:z.string().min(12).max(4096),token_type:z.string().toLowerCase().refine(t=>t==='bearer')}).safeParse(await tokenResponse.json())
+    if (!tokenResponse.ok || !token.success) throw new ApiError(502,'oauth_exchange','GitHub could not verify this sign-in.')
+    return token.data
   })
-  const profile = profileSchema.safeParse(await profileResponse.json())
-  if (!profileResponse.ok || !profile.success) throw new ApiError(502,'oauth_identity','GitHub could not provide the account identity.')
-  const githubId = String(profile.data.id)
+  const profile = await oauthStage(c, 'profile_fetch', async () => {
+    const profileResponse = await fetch('https://api.github.com/user', {
+    headers:{...githubApiHeaders,Authorization:'Bearer '+token.access_token},redirect:'error',signal:AbortSignal.timeout(15000)
+  })
+    const profile = profileSchema.safeParse(await profileResponse.json())
+    if (!profileResponse.ok || !profile.success) throw new ApiError(502,'oauth_identity','GitHub could not provide the account identity.')
+    return profile.data
+  })
+  const githubId = String(profile.id)
   const ownerId = 'gh-' + githubId
   const database = c.env.DB
   // Clear a former account's stale URL name before assigning a renamed GitHub account.
-  await database.batch([
+  await oauthStage(c, 'user_write', () => database.batch([
     database.prepare('UPDATE users SET username=?||id WHERE username=? COLLATE NOCASE AND id<>?')
-      .bind('former-',profile.data.login,ownerId),
+      .bind('former-',profile.login,ownerId),
     database.prepare(`INSERT INTO users(id,username,display_name,avatar_url) VALUES(?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET username=excluded.username,avatar_url=excluded.avatar_url`)
-      .bind(ownerId,profile.data.login,profile.data.name || profile.data.login,profile.data.avatar_url ?? null),
+      .bind(ownerId,profile.login,profile.name || profile.login,profile.avatar_url ?? null),
     database.prepare("INSERT OR IGNORE INTO user_identities(provider,provider_id,user_id) VALUES('github',?,?)").bind(githubId,ownerId)
-  ])
-  const user = await database.prepare('SELECT disabled FROM users WHERE id=?').bind(ownerId).first<{disabled: number}>()
+  ]))
+  const user = await oauthStage(c, 'user_read', () => database.prepare('SELECT disabled FROM users WHERE id=?').bind(ownerId).first<{disabled: number}>())
   if (!user || user.disabled) throw new ApiError(403,'account_disabled','This account cannot sign in to NCLR Mods.')
-  const previous = await session(c)
+  const previous = await oauthStage(c, 'session_read', () => session(c))
   const bearer = secretToken()
   const bearerHash = await hmac(c.env.SESSION_SECRET!,'session:'+bearer)
-  if (previous) await database.prepare('DELETE FROM sessions WHERE token_hash=?').bind(previous.sessionHash).run()
-  await database.prepare('INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES(?,?,?,unixepoch()+?)')
-    .bind(bearerHash,ownerId,secretToken(),sessionSeconds).run()
+  await oauthStage(c, 'session_write', async () => {
+    const statements = [database.prepare('INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES(?,?,?,unixepoch()+?)')
+      .bind(bearerHash,ownerId,secretToken(),sessionSeconds)]
+    if (previous) statements.unshift(database.prepare('DELETE FROM sessions WHERE token_hash=?').bind(previous.sessionHash))
+    await database.batch(statements)
+  })
   setCookie(c,sessionCookie,bearer,{...cookie,maxAge:sessionSeconds})
   return c.redirect(returnPath(flow.return_path),303)
 })
