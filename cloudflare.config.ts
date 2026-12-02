@@ -36,12 +36,13 @@ export default defineConfig(({ mode }) => {
       // separate from public configuration and rotate through deployment env.
       env: {
         ASSETS: bindings.assets(),
-        DB: bindings.d1(workerExists ? {name:names.database,id:databaseId} : {name:names.database}),
+        DB: bindings.d1(production || workerExists ? {name:names.database,id:databaseId} : {name:names.database}),
         ...(r2Enabled ? {
           UPLOADS: bindings.r2({name:names.uploads}),
           MEDIA: bindings.r2({name:names.media})
         } : {}),
         PUBLIC_SITE_URL: bindings.text(site),
+        TURNSTILE_SITE_KEY: bindings.text(process.env.TURNSTILE_SITE_KEY || ''),
         BUILD_SHA: bindings.text(process.env.GITHUB_SHA || process.env.BUILD_SHA || 'local'),
         GITHUB_ORG: bindings.text(names.org),
         GITHUB_REGISTRY_REPO: bindings.text(names.registry),
