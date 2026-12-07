@@ -20,6 +20,8 @@
 
 部署前重新核验备案、服务商接入、域名过白、HTTPS、社区及 App 运营条件、真实运营主体与投诉渠道。在受控入口验收。生产环境注册、评论、动态和反馈分别默认关闭。
 
+当前目标主机已于 2026-12-03 从宁波 110.42.51.36（约 30GB 磁盘）更换为香港 154.37.214.75（97GB 磁盘，约 91GB 可用）。新主机尚未安装 Node.js、Docker 或 Certbot，也没有 NCLR 业务站点；上线前需按新磁盘和实际带宽重新评估存储配额、备份保留和连接限制，不沿用旧机 23GB 可用空间的假设。
+
 - 重新核验现存服务、宝塔 Nginx 配置树、端口、资源及更新状态。用独立服务账户 nclr 和下载组 nclr-files。Nginx 用户仅获得对象目录的穿越权限及已批准文件的组读取权限。按实际 UID/GID 配置 OBJECTS_GROUP_GID。通过 POSIX ACL 允许 Nginx 穿越 /opt/nclr/data 和 /opt/nclr/data/storage，保留数据库及暂存权限。
 - /opt/nclr/releases/<commit>/ 下分别放 community/ 与 website/，将业务数据保存在 /opt/nclr/data/。配置及密钥放 /opt/nclr/private/。配置文件仅受控账户可读。应用使用 /opt/nclr/current 下的版本化代码。
 - 在 Linux 构建锁定依赖，准备固定的 Registry 扫描器。生产环境设置 NODE_ENV=production、PUBLIC_ORIGIN=https://nclauncher.top、PORT、DATA_DIR、WEBSITE_DIST、REGISTRY_SIGNING_KEY_FILE、NGINX_TRANSFER_LOG、运营主体和联系入口。Ed25519 私钥采用 PKCS#8，并限制为 0600。

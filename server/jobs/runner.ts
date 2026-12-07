@@ -3,7 +3,7 @@ import { readFileSync, existsSync, mkdirSync, readdirSync, statSync, renameSync 
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { config,root } from '../config.ts'
+import { config,maxPackageBytes,root } from '../config.ts'
 import { all,audit,enqueue,one,run,notify,seconds,transaction,putSetting,json,now } from '../database/index.ts'
 import { fileDigest,remove,storage } from '../storage/local.ts'
 import { storeImage } from '../storage/media.ts'
@@ -19,7 +19,7 @@ async function scan(key:string) {
   if (!existsSync(config.scanner)) throw new Error('scanner_unavailable')
   const icon=storage.stage(key)+'.icon'
   try {
-    const {stdout}=await execute(config.python,[join(root,'scripts/v2/inspect-hmod.py'),config.registryDir,config.scanner,storage.stage(key),icon],
+    const {stdout}=await execute(config.python,[join(root,'scripts/v2/inspect-hmod.py'),config.registryDir,config.scanner,storage.stage(key),icon,String(maxPackageBytes)],
       { timeout:120000,maxBuffer:256*1024,env:{ PATH:process.env.PATH,LANG:'C.UTF-8',PYTHONDONTWRITEBYTECODE:'1' } })
     const result=JSON.parse(stdout) as { ok:boolean;metadata:Manifest;reason?:string }
     if (!result.ok || result.metadata.file.sha256!==u.hash || result.metadata.file.size!==u.size) {

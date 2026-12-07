@@ -6,7 +6,7 @@ import { remove, storage } from './local.ts'
 
 export type Manifest = {
   internalId:string; name:string; version:string; authors:string[]; description:string; license:string; apiVersion:string;
-  capabilities:string[]; wasm:{ side:string;sha512:string;toolchain:string;linked?:Record<string,string> };
+  capabilities:string[]; side?:string; wasm?:{ side:string;sha512:string;toolchain:string;linked?:Record<string,string> } | null;
   dependencies:Rule[]; conflicts:Rule[]; file:{ sha256:string;size:number }
 }
 type Rule = { internalId:string;version:string;side:string;kind:string }

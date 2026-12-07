@@ -28,6 +28,7 @@ export async function api<T>(path:string,options:{method?:string;data?:unknown;r
   const headers:Record<string,string>={}
   if (method!=='GET'&&csrf) headers['X-CSRF-Token']=csrf
   if (data!==undefined) headers['Content-Type']='application/json'
+  if (raw instanceof Blob && raw.type) headers['Content-Type']=raw.type
   const response=await fetch(path.startsWith('/api/')?path:'/api/v1'+path,{method,headers,credentials:'same-origin',
     body:data!==undefined?JSON.stringify(data):raw, signal })
   if (!response.ok) {

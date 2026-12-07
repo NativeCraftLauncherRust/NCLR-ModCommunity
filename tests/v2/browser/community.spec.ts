@@ -1,10 +1,11 @@
 import { test,expect,type Page,type APIRequestContext } from '@playwright/test'
 import { createHash,createPublicKey,verify,randomBytes } from 'node:crypto'
-import { readFile,stat } from 'node:fs/promises'
+import { readFile,stat,writeFile } from 'node:fs/promises'
 import { execFile,spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join,resolve } from 'node:path'
 import { request as httpRequest } from 'node:http'
+import sharp from 'sharp'
 
 const shell=promisify(execFile)
 const fixture=resolve(process.env.NCLR_TEST_FIXTURE??'../../NCLR/fixtures/wasm-smoke/wasm_smoke.hmod')
@@ -44,7 +45,17 @@ test('same-origin website, English and Chinese, theme and deep refresh',async({p
   await expect(page.getByRole('heading',{name:'Discover mods',exact:true})).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading',{name:'Discover mods',exact:true})).toBeVisible()
-  if(info.project.name==='iPhone WebKit')await page.getByText('More',{exact:true}).click()
+  if(info.project.name==='iPhone WebKit'){
+    const filters=page.getByRole('button',{name:'Filters',exact:true})
+    await expect(filters).toHaveAttribute('aria-expanded','false')
+    await filters.click()
+    await expect(page.getByRole('complementary',{name:'Filters'})).toBeVisible()
+    await page.getByRole('button',{name:'Done'}).click()
+    await expect(filters).toBeFocused()
+    await page.getByText('More',{exact:true}).click()
+  }else{
+    await expect(page.getByRole('navigation',{name:'Community navigation'}).getByRole('link',{name:'Discover',exact:true})).toHaveAttribute('aria-current','page')
+  }
   await page.getByLabel('Appearance').filter({visible:true}).selectOption('dark')
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
   await page.getByLabel('Language').filter({visible:true}).selectOption('zh')
@@ -78,10 +89,30 @@ with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], "w") a
   const authorHeaders=await webHeaders(page.request,origin),reviewHeaders=await webHeaders(reviewer.request,origin),readerHeaders=await webHeaders(reader.request,origin)
   const denied=await reader.request.get('/api/v1/admin/reviews')
   expect(denied.status()).toBe(403)
+  await reader.goto('/mods/settings')
+  const portrait=await sharp({create:{width:2048,height:2048,channels:4,background:{r:20,g:120,b:210,alpha:0.7}}}).png().toBuffer()
+  const portraitFile=join(data,'large-avatar.png')
+  await writeFile(portraitFile,portrait)
+  await reader.getByLabel('Avatar',{exact:true}).setInputFiles(portraitFile)
+  await expect(reader.getByText(/Compressed to \d+\.?\d* KiB/)).toBeVisible()
+  await reader.getByRole('button',{name:'Save profile',exact:true}).click()
+  await expect(reader.getByText('Saved',{exact:true})).toBeVisible()
+  const current=await reader.request.get('/api/auth/session').then(x=>x.json()) as {user:{avatar:string}}
+  expect(current.user.avatar).toMatch(/^[a-f0-9]{64}$/)
+  const portraitImage=await reader.request.get('/media/'+current.user.avatar+'.webp')
+  expect(portraitImage.headers()['content-type']).toBe('image/webp')
+  const saved=await sharp(Buffer.from(await portraitImage.body())).toBuffer({resolveWithObject:true})
+  expect(saved.info.width).toBe(512)
+  expect(saved.info.format).toBe('webp')
+  expect(saved.data.length).toBeLessThanOrEqual(150*1024)
   const avatar = await reader.request.post('/api/v1/media',{headers:readerHeaders,
     data:await readFile('apps/community/public/brand/icon-dark-64.webp')})
   expect(avatar.status()).toBe(201)
   const image=await avatar.json()
+  const oldAvatar=await reader.request.post('/api/v1/media/avatar',{headers:readerHeaders,
+    data:await readFile('apps/community/public/brand/icon-dark-64.webp')})
+  expect(oldAvatar.status()).toBe(201)
+  expect((await reader.request.post('/api/v1/media/avatar',{headers:readerHeaders,data:Buffer.alloc(150*1024+1)})).status()).toBe(413)
   expect((await page.request.get(image.url)).status()).toBe(404)
   expect((await reader.request.get(image.url)).headers()['content-type']).toBe('image/webp')
   const changed=await reader.request.patch('/api/auth/profile',{headers:readerHeaders,data:{displayName:'Reader',bio:'',avatar:image.hash,private:false,preferences:{}}})
@@ -91,8 +122,39 @@ with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], "w") a
   expect(invalid.status()).toBe(202)
   const invalidId=(await invalid.json()).id
   await expect.poll(async()=>await page.request.get('/api/v1/uploads/'+invalidId).then(x=>x.json()).then(x=>x.status)).toBe('failed')
-  const oversize=await page.request.post('/api/v1/uploads',{headers:{...authorHeaders,'idempotency-key':'oversize-file-1','x-file-name':'big.hmod','content-type':'application/octet-stream'},data:Buffer.alloc(16*1024**2+1)})
+  const uploadLimit=50*1024**2
+  await expect(page.request.get('/api/v1/capabilities').then(r=>r.json())).resolves.toMatchObject({maxUploadBytes:uploadLimit})
+  const boundaryFile=join(data,'upload-limit.hmod')
+  await shell('python3',['-c',`
+import sys, tomllib, zipfile
+from copy import copy
+from pathlib import Path
+
+source, target = map(Path, sys.argv[1:3])
+with zipfile.ZipFile(source) as original, zipfile.ZipFile(target, "w") as package:
+    for entry in original.infolist():
+        package.writestr(copy(entry), original.read(entry))
+    namespace = tomllib.loads(original.read("horizon-mod.toml").decode())["id"]
+    resources = [f"assets/{namespace}/boundary-{i}.bin" for i in range(4)]
+    # Each ZIP member adds a 30-byte local header and 46-byte central header.
+    remaining = int(sys.argv[3]) - package.fp.tell()
+    remaining -= sum(46 + len(e.filename.encode()) + len(e.extra) + len(e.comment) for e in package.infolist())
+    remaining -= 22 + sum(76 + 2 * len(name) for name in resources)
+    for name in resources:
+        size = min(16 << 20, remaining)
+        package.writestr(name, bytes(size), compress_type=zipfile.ZIP_STORED)
+        remaining -= size
+assert target.stat().st_size == int(sys.argv[3])
+`,fixture,boundaryFile,String(uploadLimit)])
+  const boundary=await page.request.post('/api/v1/uploads',{headers:{...authorHeaders,'idempotency-key':'boundary-file-1','x-file-name':'boundary.hmod'},data:await readFile(boundaryFile)})
+  expect(boundary.status()).toBe(202)
+  const boundaryId=(await boundary.json()).id
+  await expect.poll(async()=>await page.request.get('/api/v1/uploads/'+boundaryId).then(r=>r.json()),{timeout:20_000})
+    .toMatchObject({status:'ready',size:uploadLimit})
+  expect((await page.request.delete('/api/v1/uploads/'+boundaryId,{headers:authorHeaders})).status()).toBe(204)
+  const oversize=await page.request.post('/api/v1/uploads',{headers:{...authorHeaders,'idempotency-key':'oversize-file-1','x-file-name':'big.hmod','content-type':'application/octet-stream'},data:Buffer.alloc(uploadLimit+1)})
   expect(oversize.status()).toBe(413)
+  expect(await oversize.json()).toMatchObject({error:{code:'upload_too_large'}})
   expect((await reader.request.post('/api/v1/collections',{data:{name:'No CSRF',description:'',public:false}})).status()).toBe(403)
   const currentCookie=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ')
   const interruptedHeaders={...authorHeaders,cookie:currentCookie,'idempotency-key':'retry-after-abort','x-file-name':'retry.hmod','content-length':String(original.length)}
@@ -126,6 +188,7 @@ with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], "w") a
   expect((await page.request.get('/api/v1/projects/'+slug)).status()).toBe(404)
   const queued=(await reviewer.request.get('/api/v1/admin/reviews').then(x=>x.json())).items[0]
   expect((await reader.request.get('/files/'+queued.id)).status()).toBe(404)
+  expect(queued.submitter).toBe('e2e-creator')
   await reviewer.goto('/mods/admin/reviews')
   await expect(reviewer.getByRole('heading',{name:/中文触控辅助/})).toBeVisible()
   await reviewer.getByLabel('Reason',{exact:true}).fill('Verified real Horizon fixture and package checks.')
@@ -160,7 +223,13 @@ with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], "w") a
   await reader.goto('/mods/user/e2e-creator')
   await reader.getByRole('button',{name:'Follow',exact:true}).click()
   await expect(reader.getByRole('button',{name:'Unfollow',exact:true})).toBeVisible()
-  await reader.goto('/mods/project/'+slug+'?tab=comments')
+  await reader.goto('/mods/project/'+slug)
+  const projectTabs=reader.getByRole('navigation',{name:'Project details'})
+  await projectTabs.getByRole('link',{name:'Versions'}).click()
+  await expect(projectTabs.getByRole('link',{name:'Versions'})).toHaveAttribute('aria-current','page')
+  await expect(reader.getByRole('heading',{name:'Version history'})).toBeVisible()
+  await projectTabs.getByRole('link',{name:'Comments'}).click()
+  await expect(reader).toHaveURL(/tab=comments$/)
   await reader.getByLabel('Write a comment').fill('Works on my test device.')
   await reader.getByRole('button',{name:'Post',exact:true}).click()
   await expect(reader.getByText('Works on my test device.')).toBeVisible()

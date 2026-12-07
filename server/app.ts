@@ -1,7 +1,7 @@
 import { existsSync,readFileSync,statSync } from 'node:fs'
 import { resolve,extname,sep } from 'node:path'
 import { config,defaults,root } from './config.ts'
-import { base,fail,cached,router } from './http.ts'
+import { base,fail,cached,digest,router } from './http.ts'
 import { all,feature,one } from './database/index.ts'
 import { auth,identify,sameOrigin } from './auth/index.ts'
 import { projects,moderation,files } from './projects/index.ts'
@@ -33,6 +33,7 @@ api.get('/capabilities',c=>cached(c,{
   oauth:!!config.github,email:!!config.mailer,turnstile:config.turnstile?.siteKey??null,
   maxUploadBytes:config.uploadMax,registrySchema:2,operator:config.operator??null,contact:config.contact??null,
   apiBase:'/api/v1/', docs:'/docs/community/',
+  registryRoot:'/api/v1/registry/root.json',
 },'no-cache'))
 api.route('/',projects)
 api.route('/',community)
@@ -63,7 +64,10 @@ app.get('/docs/community',c=>c.redirect('/docs/community/',308))
 app.get('/docs/community/',c=>c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>NCLR Mods API</title>
 <body><main><h1>NCLR Mods API</h1><ul><li><a href="/docs/community/openapi.json">OpenAPI 3.1</a></li>
 <li><a href="/docs/community/app.md">NCLR App integration guide</a></li><li><a href="/api/v1/capabilities">Capabilities</a></li></ul></main></body></html>`))
-app.get('/docs/community/app.md',c=>fileResponse(c,resolve(root,'docs/app-v2.md'),{type:'text/plain; charset=utf-8',etag:'nclr-api-v2'}))
+app.get('/docs/community/app.md',c=>{
+  const guide=resolve(root,'docs/app-v2.md')
+  return fileResponse(c,guide,{type:'text/plain; charset=utf-8',etag:digest(readFileSync(guide)),cache:'public, no-cache'})
+})
 const types: Record<string,string>={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8',
   '.mjs':'text/javascript; charset=utf-8','.json':'application/json','.xml':'application/xml','.txt':'text/plain; charset=utf-8','.webp':'image/webp',
   '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2','.mp4':'video/mp4','.ico':'image/x-icon','.avif':'image/avif'}

@@ -8,7 +8,7 @@ import { body, digest, enabled, fail, requireSession, router, secret, throttle, 
 import { checkPassword, hashPassword } from './password.ts'
 
 export const username = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{2,31}$/)
-export const password = z.string().min(12).max(256)
+export const password = z.string().min(8).max(256)
 const label = z.string().trim().min(1).max(80).default('NCLR')
 const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 const authCookie = config.secure ? '__Host-nclr' : 'nclr_local'

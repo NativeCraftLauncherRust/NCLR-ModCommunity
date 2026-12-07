@@ -2,26 +2,47 @@ import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import sharp from 'sharp'
 import { config } from '../config.ts'
 import { one, run, transaction } from '../database/index.ts'
-import { digest, fail, requireSession, router, secret, throttle } from '../http.ts'
+import { digest, fail, requireSession, router, secret, throttle, type C } from '../http.ts'
 import { fileResponse } from './transfer.ts'
 import { hashPattern, remove, storage, syncPath } from './local.ts'
 
 const mediaLimit = 5 * 1024 ** 2
+export const avatarLimit = 150 * 1024
+const avatarDimension = 512
+type ImageRules = { limit: number; width: number; height: number; code: string; description: string }
+const standard: ImageRules = { limit: mediaLimit, width: 1600, height: 1600, code: 'media_too_large', description: '5 MiB' }
+const avatar: ImageRules = { limit: avatarLimit, width: avatarDimension, height: avatarDimension, code: 'avatar_too_large', description: '150 KiB' }
 sharp.cache(false)
 sharp.concurrency(1)
 let active = 0
-export async function storeImage(input: Buffer, owner: string) {
+async function convert(input: Buffer, rules: ImageRules) {
+  let info
+  try { info = await sharp(input, { limitInputPixels: 16_000_000, failOn: 'warning' }).metadata() }
+  catch { fail(422, 'invalid_image', 'Use a valid PNG, JPEG or WebP still image.') }
+  if (!['jpeg', 'png', 'webp'].includes(info.format ?? '') || (info.pages ?? 1) !== 1)
+    fail(422, 'invalid_image', 'Use a valid PNG, JPEG or WebP still image.')
+  if (rules !== avatar)
+    return sharp(input).rotate().resize({ width: rules.width, height: rules.height, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 84 }).toBuffer()
+  const longest = Math.max(info.width ?? rules.width, info.height ?? rules.height)
+  let dimension = Math.min(rules.width, longest)
+  for (let round = 0; round < 4; round++) {
+    const image = sharp(input).rotate().resize({ width: dimension, height: dimension, fit: 'inside', withoutEnlargement: true })
+    for (const quality of [88, 76, 64]) {
+      const bytes = await image.clone().webp({ quality }).toBuffer()
+      if (bytes.length <= rules.limit) return bytes
+    }
+    dimension = Math.round(dimension * 0.8)
+  }
+  return undefined
+}
+export async function storeImage(input: Buffer, owner: string, rules: ImageRules = standard) {
   if (active >= 2) fail(429,'media_busy','Image processing is busy.')
   active++
   try {
-    if (input.length > mediaLimit) fail(413,'media_too_large','Images must be at most 5 MiB.')
-    let bytes: Buffer
-    try {
-      const image = sharp(input,{ limitInputPixels:16_000_000, failOn:'warning' })
-      const info = await image.metadata()
-      if (!['jpeg','png','webp'].includes(info.format ?? '') || (info.pages ?? 1) !== 1) throw new Error('format')
-      bytes = await image.rotate().resize({ width:1600,height:1600,fit:'inside',withoutEnlargement:true }).webp({quality:84}).toBuffer()
-    } catch { fail(422,'invalid_image','Use a valid PNG, JPEG or WebP still image.') }
+    if (input.length > rules.limit) fail(413, rules.code, 'Images must be at most ' + rules.description + '.')
+    const bytes = await convert(input, rules)
+    if (!bytes || bytes.length > rules.limit) fail(413, rules.code, 'Images must be at most ' + rules.description + '.')
     const hash = digest(bytes)
     const dest = storage.image(hash)
     transaction(() => {
@@ -44,7 +65,7 @@ export async function storeImage(input: Buffer, owner: string) {
   } finally { active-- }
 }
 export const mediaApi = router()
-mediaApi.post('/media', async c => {
+async function receiveImage(c: C, rules: ImageRules) {
   const { user_id } = requireSession(c)
   throttle('media',user_id,24,3600)
   const input = c.req.raw.body?.getReader()
@@ -55,15 +76,17 @@ mediaApi.post('/media', async c => {
     const part = await input.read()
     if (part.done) break
     size += part.value.length
-    if (size > mediaLimit) {
+    if (size > rules.limit) {
       void input.cancel().catch(() => {})
-      fail(413,'media_too_large','Images must be at most 5 MiB.')
+      fail(413,rules.code,'Images must be at most '+rules.description+'.')
     }
     blocks.push(part.value)
   }
-  const hash = await storeImage(Buffer.concat(blocks),user_id)
+  const hash = await storeImage(Buffer.concat(blocks),user_id,rules)
   return c.json({ hash,url:'/media/'+hash+'.webp' },201)
-})
+}
+mediaApi.post('/media',c=>receiveImage(c,standard))
+mediaApi.post('/media/avatar',c=>receiveImage(c,avatar))
 export const mediaFiles = router()
 mediaFiles.get('/:file{[a-f0-9]{64}\\.webp}', c => {
   const name = c.req.param('file')

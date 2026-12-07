@@ -1,9 +1,9 @@
-import { lazy,Suspense,useEffect } from 'react'
+import { lazy,Suspense,useEffect,useRef,useState,type ReactNode,type RefObject } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter,Link,NavLink,Outlet,Route,Routes,useLocation,useNavigate } from 'react-router-dom'
-import { Bell,Compass,BookOpen,House,Library,MessagesSquare,PanelTop,Settings,ShieldCheck,Upload,Search,Menu } from 'lucide-react'
+import { BrowserRouter,Link,Outlet,Route,Routes,useLocation,useNavigate } from 'react-router-dom'
+import { Bell,Compass,BookOpen,House,Library,MessagesSquare,PanelTop,Settings,ShieldCheck,Upload,Search,Menu,UserRound,LogOut } from 'lucide-react'
 import { Providers,useApp } from './context'
-import { api,type Session } from './api'
+import { api,fileImage,type Session } from './api'
 import { AuthGate,Empty,Head,Loading,Notice,SearchBox,useData } from './ui'
 import './style.css'
 
@@ -24,8 +24,30 @@ const Publish=lazy(()=>import('./workspace').then(x=>({default:x.Publish})))
 const Manage=lazy(()=>import('./workspace').then(x=>({default:x.Manage})))
 const Admin=lazy(()=>import('./admin').then(x=>({default:x.Admin})))
 
+function NavIndicator({strip,pathname,placement}:{strip:RefObject<HTMLElement|null>;pathname:string;placement:'top'|'bottom'}) {
+  const [indicator,setIndicator]=useState<{left:number;width:number}|null>(null)
+  useEffect(()=>{
+    const el=strip.current
+    if(!el)return
+    const target=el.querySelector<HTMLElement>('[aria-current="page"]')
+    if(!target){setIndicator(null);return}
+    const move=()=>setIndicator({left:el.scrollLeft+target.offsetLeft,width:target.offsetWidth})
+    move()
+    const observer=new ResizeObserver(move)
+    observer.observe(el);observer.observe(target)
+    return ()=>observer.disconnect()
+  },[strip,pathname])
+  return <span className={'nav-indicator '+placement} aria-hidden="true"
+    data-ready={indicator!==null} data-empty={indicator?.width===0}
+    style={indicator?{width:indicator.width,transform:`translateX(${indicator.left}px)`}:undefined}/>
+}
+
+function ContentTransition({children,pathname}:{children:ReactNode;pathname:string}) {
+  return <div className="route-transition" key={pathname}>{children}</div>
+}
+
 function Shell() {
-  const {lang,t,theme,setTheme,setLang,session,setSession,caps,error}=useApp()
+  const {t,session,setSession,caps,error}=useApp()
   const location=useLocation(),navigate=useNavigate(),user=session?.user
   const inbox=useData<{unread:number}>(user?'/notifications?limit=1':null)
   useEffect(()=>{
@@ -47,6 +69,8 @@ function Shell() {
     }
   },[location.pathname])
   const nav=[['/',House,t('首页','Overview')],['/discover',Compass,t('发现模组','Discover')],['/collections',Library,t('合集','Collections')],['/community',MessagesSquare,t('社区动态','Activity')]] as const
+  const active=(path:string)=>location.pathname===path||(path!=='/'&&location.pathname.startsWith(path+'/'))||
+    (path==='/discover'&&(/^\/(search|project)(?:\/|$)/.test(location.pathname)))
   const search=(q:string)=>navigate('/search'+(q?'?q='+encodeURIComponent(q):''))
   const logOut=async()=>{
     const response=await api<Session>('/api/auth/logout',{method:'POST'})
@@ -54,55 +78,75 @@ function Shell() {
     navigate('/')
   }
   const [isAdmin,canReview]=[user?.roles.some(x=>['admin','superadmin'].includes(x)),user?.roles.includes('reviewer')]
+  const topNav=useRef<HTMLElement>(null),bottomNav=useRef<HTMLElement>(null)
   return <><a href="#main" className="skip">{t('跳至内容','Skip to content')}</a>
-    <header className="bar"><div className="bar-inner">
-      <div className="brand"><a href="/" aria-label={t('NCLR 官网','NCLR website')}><picture>
-        <source media="(prefers-color-scheme: dark)" srcSet="/mods/brand/icon-dark-64.webp"/><img src="/mods/brand/icon-light-64.webp" alt="" width="32" height="32"/></picture></a>
-        <Link to="/">NCLR <span>Mods</span></Link></div>
-      <div className="top-search"><SearchBox compact onSearch={search}/></div>
-      <div className="top-actions">
-        <Link className="icon-button mobile-search" to="/search" aria-label={t('搜索','Search')}><Search size={20}/></Link>
-        <Link className="button primary publish-top" to="/dashboard/projects/new"><Upload size={16}/><span>{t('发布模组','Publish')}</span></Link>
-        {user?<><Link className="icon-button bell" to="/notifications" aria-label={t('通知','Notifications')}><Bell size={20}/>{!!inbox.data?.unread&&<i/>}</Link>
-          <details className="menu"><summary aria-label={t('账户菜单','Account menu')}>{user.displayName.slice(0,1).toUpperCase()}</summary>
-            <div className="menu-pop"><Link to={'/user/'+user.username}>{user.displayName}</Link><Link to="/settings">{t('账户设置','Account settings')}</Link>
-            <Link to="/library">{t('我的资源库','Library')}</Link><Link to="/dashboard">{t('创作者中心','Creator workspace')}</Link>
-            {(isAdmin||canReview)&&<Link to="/admin/">{t('管理后台','Administration')}</Link>}
-            <button type="button" onClick={()=>void logOut().catch(()=>setSession({user:null,csrf:null}))}>{t('退出登录','Sign out')}</button></div>
-          </details></>:<Link className="button sign-in" to="/login">{t('登录','Sign in')}</Link>}
+    <header className="bar">
+      <div className="bar-inner">
+        <div className="brand"><a href="/" aria-label={t('NCLR 官网','NCLR website')}>
+          <img src="/mods/brand/icon-dark-64.webp" alt="" width="32" height="32"/></a>
+          <Link to="/">NCLR <span>Mods</span></Link></div>
+        <div className="top-search"><SearchBox compact onSearch={search}/></div>
+        <div className="top-actions">
+          <Link className="icon-button mobile-search" to="/search" aria-label={t('搜索','Search')}><Search size={19}/></Link>
+          <Link className="button publish-top" to="/dashboard/projects/new"><Upload size={16}/><span>{t('发布模组','Publish')}</span></Link>
+          {user?<><Link className="icon-button bell" to="/notifications" aria-label={t('通知','Notifications')}><Bell size={18}/>{!!inbox.data?.unread&&<i/>}</Link>
+            <details className="menu" key={location.pathname}>
+              <summary aria-label={t('账户菜单','Account menu')}>
+                {user.avatar?<img src={fileImage(user.avatar)} alt="" width="30" height="30"/>:user.displayName.slice(0,1).toUpperCase()}
+              </summary>
+              <div className="menu-pop"><Link to={'/user/'+user.username}><UserRound size={16}/>{user.displayName}</Link>
+                <Link to="/library"><Library size={16}/>{t('我的资源库','Library')}</Link>
+                <Link to="/dashboard"><PanelTop size={16}/>{t('创作者中心','Creator workspace')}</Link>
+                {(isAdmin||canReview)&&<Link to="/admin/"><ShieldCheck size={16}/>{t('管理后台','Administration')}</Link>}
+                <Link to="/settings"><Settings size={16}/>{t('账户设置','Account settings')}</Link>
+                <button type="button" onClick={()=>void logOut().catch(()=>setSession({user:null,csrf:null}))}><LogOut size={16}/>{t('退出登录','Sign out')}</button>
+              </div>
+            </details></>:<Link className="button sign-in" to="/login">{t('登录','Sign in')}</Link>}
+        </div>
       </div>
-    </div></header>
+      <div className="bar-nav">
+        <nav ref={topNav} className="tab-strip community-nav" aria-label={t('社区导航','Community navigation')}>
+          <NavIndicator strip={topNav} pathname={location.pathname} placement="top"/>
+          {nav.map(([href,Icon,name])=><Link key={href} to={href} aria-current={active(href)?'page':undefined}>
+            <Icon size={17}/><span>{name}</span></Link>)}
+          <a href="/docs/sdk/"><BookOpen size={17}/><span>{t('模组 SDK','Mod SDK')}</span></a>
+        </nav>
+      </div>
+    </header>
     <div className="app-frame">
-      <aside className="rail"><nav aria-label={t('社区导航','Community navigation')}>
-        {nav.map(([href,Icon,name])=><NavLink end={href==='/'} key={href} to={href}><Icon size={18}/><span>{name}</span></NavLink>)}
-        <a href="/docs/community/"><BookOpen size={18}/><span>{t('开发文档','Developer docs')}</span></a>
-        {user&&<div className="rail-group"><NavLink to="/library"><Library size={18}/><span>{t('我的资源库','Library')}</span></NavLink>
-          <NavLink to="/dashboard"><PanelTop size={18}/><span>{t('创作者中心','Creator workspace')}</span></NavLink>
-          <NavLink to="/settings"><Settings size={18}/><span>{t('账户设置','Settings')}</span></NavLink>
-          {(isAdmin||canReview)&&<NavLink to="/admin/"><ShieldCheck size={18}/><span>{t('管理后台','Administration')}</span></NavLink>}</div>}
-      </nav><div className="rail-options">
-        <label>{t('外观','Appearance')}<select value={theme} onChange={e=>setTheme(e.currentTarget.value as typeof theme)}>
-          <option value="system">{t('跟随系统','System')}</option><option value="light">{t('浅色','Light')}</option><option value="dark">{t('深色','Dark')}</option></select></label>
-        <label>{t('语言','Language')}<select value={lang} onChange={e=>setLang(e.currentTarget.value as typeof lang)}>
-          <option value="zh">简体中文</option><option value="en">English</option></select></label>
-      </div></aside>
       <main id="main" tabIndex={-1} className="main-area">
         {error&&<Notice error={error}/>}
         {caps?.features.maintenance&&<div className="notice" role="status">{t('社区正在维护，部分操作暂停。','Maintenance is in progress. Some actions are paused.')}</div>}
-        <Suspense fallback={<Loading/>}><Outlet/></Suspense>
-        <footer className="foot"><a href="/">NCLR</a><Link to="/terms">{t('服务条款','Terms')}</Link><Link to="/privacy">{t('隐私政策','Privacy')}</Link>
-          <Link to="/guidelines">{t('社区规范','Guidelines')}</Link><a href="/docs/community/">{t('开发文档','Developer docs')}</a></footer>
+        <Suspense fallback={<Loading/>}><ContentTransition pathname={location.pathname}><Outlet/></ContentTransition></Suspense>
+        <footer className="foot">
+          <nav aria-label={t('社区政策','Community policies')}><a href="/">NCLR</a><Link to="/terms">{t('服务条款','Terms')}</Link>
+            <Link to="/privacy">{t('隐私政策','Privacy')}</Link><Link to="/guidelines">{t('社区规范','Guidelines')}</Link>
+            <a href="/docs/community/">{t('社区 API','Community API')}</a></nav>
+          <div className="desktop-preferences"><Preferences/></div>
+        </footer>
       </main>
     </div>
-    <nav className="tabbar" aria-label={t('移动端导航','Mobile navigation')}>
-      {nav.map(([href,Icon,name])=><NavLink end={href==='/'} key={href} to={href}><Icon size={20}/><span>{name}</span></NavLink>)}
-      <details className="mobile-menu"><summary><Menu size={20}/><span>{t('更多','More')}</span></summary><div className="menu-pop">
-        <Link to="/dashboard/projects/new">{t('发布模组','Publish')}</Link><a href="/docs/community/">{t('开发文档','Developer docs')}</a>
-        <label>{t('外观','Appearance')}<select value={theme} onChange={e=>setTheme(e.currentTarget.value as typeof theme)}><option value="system">{t('系统','System')}</option><option value="light">{t('浅色','Light')}</option><option value="dark">{t('深色','Dark')}</option></select></label>
-        <label>{t('语言','Language')}<select value={lang} onChange={e=>setLang(e.currentTarget.value as typeof lang)}><option value="zh">简体中文</option><option value="en">English</option></select></label>
+    <nav ref={bottomNav} className="tabbar" aria-label={t('移动端导航','Mobile navigation')}>
+      <NavIndicator strip={bottomNav} pathname={location.pathname} placement="bottom"/>
+      {nav.map(([href,Icon,name])=><Link key={href} to={href} aria-current={active(href)?'page':undefined}><Icon size={20}/><span>{name}</span></Link>)}
+      <details className="mobile-menu" key={location.pathname}><summary><Menu size={20}/><span>{t('更多','More')}</span></summary><div className="menu-pop">
+        <Link to="/dashboard/projects/new"><Upload size={16}/>{t('发布模组','Publish')}</Link>
+        <a href="/docs/sdk/"><BookOpen size={16}/>{t('模组 SDK','Mod SDK')}</a>
+        <Preferences/>
       </div></details>
     </nav>
   </>
+}
+function Preferences() {
+  const {lang,t,theme,setTheme,setLang}=useApp()
+  return <div className="preferences">
+    <label>{t('外观','Appearance')}<select value={theme} onChange={e=>setTheme(e.currentTarget.value as typeof theme)}>
+      <option value="system">{t('跟随系统','System')}</option><option value="light">{t('浅色','Light')}</option><option value="dark">{t('深色','Dark')}</option>
+    </select></label>
+    <label>{t('语言','Language')}<select value={lang} onChange={e=>setLang(e.currentTarget.value as typeof lang)}>
+      <option value="zh">简体中文</option><option value="en">English</option>
+    </select></label>
+  </div>
 }
 function NotFound(){const {t}=useApp();return <><Head title={t('页面不存在','Page not found')}/><Empty><Link to="/">{t('返回社区首页','Return to the community')}</Link></Empty></>}
 function App(){return <Providers><BrowserRouter basename="/mods"><Routes><Route element={<Shell/>}>

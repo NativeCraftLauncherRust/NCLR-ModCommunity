@@ -1,6 +1,6 @@
 import { useState,type FormEvent } from 'react'
 import { Link,useNavigate,useParams,useSearchParams } from 'react-router-dom'
-import { ArrowDownToLine,Bookmark,Boxes,List,LayoutGrid,SlidersHorizontal,Megaphone } from 'lucide-react'
+import { ArrowDownToLine,Bookmark,Boxes,List,LayoutGrid,SlidersHorizontal,Megaphone,BookOpen,Tags,MessageSquare,MessageSquareWarning,ChevronRight,Compass,FolderOpen,History,FileText } from 'lucide-react'
 import { api,bytes,fileImage,type Category,type Paged,type Project as ProjectData,type Version } from './api'
 import { useApp } from './context'
 import { DateText,Empty,Head,ModIcon,ModList,Notice,Pagination,Pending,Rich,SearchBox,SubmitState,useAction,useData } from './ui'
@@ -13,29 +13,31 @@ export function Home() {
   const request=useData<HomeData>('/home'), collections=useData<Paged<CollectionItem>>('/collections?limit=4&featured=1'), feed=useData<Paged<Post>>('/feed?limit=3')
   const [section,setSection]=useState<'trending'|'recent'|'newest'>('trending')
   return <>
-    <section className="discovery-band">
-      <div className="band-heading"><Boxes size={23}/><h1>{t('发现 NCLR 模组','Discover NCLR mods')}</h1></div>
-      <p>{t('浏览为 Horizon 构建的模组、工具与资源。','Browse mods, tools and resources built for Horizon.')}</p>
-      <SearchBox onSearch={q=>navigate('/search?q='+encodeURIComponent(q))}/>
-    </section>
+    <header className="page-title catalog-title">
+      <div><h1><Boxes size={27}/>{t('发现 NCLR 模组','Discover NCLR mods')}</h1>
+        <p>{t('浏览为 Horizon 构建的模组、工具与资源。','Browse mods, tools and resources built for Horizon.')}</p></div>
+    </header>
+    <div className="home-mobile-search"><SearchBox onSearch={q=>navigate('/search'+(q?'?q='+encodeURIComponent(q):''))}/></div>
     <Pending {...request}>{request.data&&<>
       {request.data.announcements.length>0&&<section className="announcements">
         {request.data.announcements.map(x=><article key={x.id}><Megaphone size={18}/><div><h2>{x.title}</h2><Rich text={x.body}/></div></article>)}</section>}
       <div className="catalog-columns"><div>
       {request.data.featured.length>0&&<section><div className="section-heading"><h2>{t('编辑推荐','Featured mods')}</h2></div>
         <ModList items={request.data.featured} grid/></section>}
-      <section className="home-stream"><div className="section-heading"><h2>{t('模组目录','Mod catalog')}</h2><Link to="/discover">{t('浏览全部','Browse all')}</Link></div>
+      <section className="home-stream"><div className="section-heading"><h2><Compass size={17}/>{t('模组目录','Mod catalog')}</h2><Link to="/discover">{t('浏览全部','Browse all')}</Link></div>
         <div className="tab-strip" role="group" aria-label={t('目录排序','Catalog order')}>
-          {([['trending',t('热门','Trending')],['recent',t('最近更新','Updated')],['newest',t('最新发布','New releases')]] as const).map(([key,label])=>
-            <button type="button" key={key} aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</div>
-        <ModList items={request.data[section]}/>
-        {request.data[section].length===0&&<Link className="button empty-action" to={session?.user?'/dashboard/projects/new':'/register'}>{session?.user?t('发布模组','Publish a mod'):t('创建账户','Create an account')}</Link>}
+          {([['trending',Compass,t('热门','Trending')],['recent',History,t('最近更新','Updated')],['newest',Tags,t('最新发布','New releases')]] as const).map(([key,Icon,label])=>
+            <button type="button" key={key} aria-pressed={section===key} onClick={()=>setSection(key)}><Icon size={15}/>{label}</button>)}</div>
+        {request.data[section].length?<ModList items={request.data[section]}/>:<Empty>
+          {t('目录暂无模组','The catalog is empty')}<br/>
+          <Link to={session?.user?'/dashboard/projects/new':'/register'}>{session?.user?t('发布模组','Publish a mod'):t('创建账户','Create an account')}</Link>
+        </Empty>}
       </section>
-      <section><div className="section-heading"><h2>{t('最新动态','Recent activity')}</h2><Link to="/community">{t('全部动态','All activity')}</Link></div>
+      <section><div className="section-heading"><h2><MessageSquare size={17}/>{t('最新动态','Recent activity')}</h2><Link to="/community">{t('全部动态','All activity')}</Link></div>
         <Pending {...feed}>{feed.data&&<FeedCards items={feed.data.items} compact/>}</Pending></section>
       </div><aside className="home-side">
-        <section><h2>{t('分类','Categories')}</h2><ul className="category-list">{request.data.categories.map(x=><li key={x.id}><Link to={'/discover?category='+encodeURIComponent(x.id)}>{lang==='zh'?x.nameZh:x.name}<span aria-hidden>›</span></Link></li>)}</ul></section>
-        <section><div className="section-heading"><h2>{t('精选合集','Featured collections')}</h2><Link to="/collections">{t('全部','See all')}</Link></div>
+        <section><h2><Tags size={16}/>{t('分类','Categories')}</h2><ul className="category-list">{request.data.categories.map(x=><li key={x.id}><Link to={'/discover?category='+encodeURIComponent(x.id)}>{lang==='zh'?x.nameZh:x.name}<ChevronRight size={15} aria-hidden/></Link></li>)}</ul></section>
+        <section><div className="section-heading"><h2><FolderOpen size={16}/>{t('精选合集','Featured collections')}</h2><Link to="/collections">{t('全部','See all')}</Link></div>
           <Pending {...collections}>{collections.data&&<>{collections.data.items.length?<ul className="category-list">{collections.data.items.map(x=><li key={x.id}><Link to={'/collections/'+x.id}>{x.name}</Link></li>)}</ul>:<Empty>{t('暂无精选合集','No featured collections yet')}</Empty>}</>}</Pending></section>
       </aside></div>
     </>}</Pending>
@@ -65,12 +67,13 @@ export function Discover({search=false}:{search?:boolean}) {
     <label>{t('发布于此日期之后','Published since')}<input type="date" value={query.get('since')??''} onChange={e=>update('since',e.currentTarget.value)}/></label>
     <button type="button" onClick={()=>setQuery(q?{q}:{})}>{t('清除筛选','Clear filters')}</button>
   </>
-  return <><Head title={search?t('搜索模组','Search mods'):t('发现模组','Discover mods')}/>
-    <SearchBox key={q} initial={q} onSearch={x=>update('q',x)}/>
-    <div className="discover-layout">
-      <aside className={'filters'+(filters?' shown':'')} aria-label={t('筛选','Filters')}><div className="section-heading"><h2>{t('筛选','Filters')}</h2>
-        <button className="close-filters" onClick={()=>setFilters(false)}>{t('完成','Done')}</button></div>{selectors}</aside>
-      <div><div className="result-tools"><button className="filter-toggle" onClick={()=>setFilters(!filters)}><SlidersHorizontal size={16}/>{t('筛选','Filters')}</button>
+  return <div className="discover-page"><Head title={search?t('搜索模组','Search mods'):t('发现模组','Discover mods')}/>
+      <div className="discover-search"><SearchBox key={q} initial={q} onSearch={x=>update('q',x)}/></div>
+      <div className="discover-layout">
+      <button className="filter-toggle" type="button" aria-controls="catalog-filters" aria-expanded={filters} onClick={()=>setFilters(!filters)}><SlidersHorizontal size={16}/>{t('筛选','Filters')}</button>
+      <aside id="catalog-filters" className={'filters'+(filters?' shown':'')} aria-label={t('筛选','Filters')}><div className="section-heading"><h2><SlidersHorizontal size={16}/>{t('筛选','Filters')}</h2>
+        <button className="close-filters" type="button" onClick={()=>{setFilters(false);document.querySelector<HTMLButtonElement>('.filter-toggle')?.focus()}}>{t('完成','Done')}</button></div>{selectors}</aside>
+        <div className="result-pane"><div className="result-tools">
         <label className="sort-label">{t('排序','Sort')}<select value={query.get('sort')??(q?'relevance':'updated')} onChange={e=>update('sort',e.currentTarget.value)}>
           <option value="relevance">{t('相关度','Relevance')}</option><option value="updated">{t('最近更新','Recently updated')}</option><option value="new">{t('最新发布','Newest')}</option>
           <option value="downloads">{t('完整传输最多','Most completed transfers')}</option><option value="favorites">{t('收藏最多','Most favorites')}</option>
@@ -78,9 +81,9 @@ export function Discover({search=false}:{search?:boolean}) {
         <div className="segmented"><button aria-label={t('列表视图','List view')} aria-pressed={!grid} onClick={()=>setGrid(false)}><List size={17}/></button>
           <button aria-label={t('网格视图','Grid view')} aria-pressed={grid} onClick={()=>setGrid(true)}><LayoutGrid size={17}/></button></div></div>
         <Pending {...listing}>{listing.data&&<><ModList items={listing.data.items} grid={grid}/><Pagination data={listing.data}/></>}</Pending>
+        </div>
       </div>
-    </div>
-  </>
+  </div>
 }
 type Detail={project:ProjectData;maintainers:{username:string;displayName:string}[];latestStable:Version|null}
 export function Project() {
@@ -95,28 +98,40 @@ export function Project() {
   return <Pending {...request}>{request.data&&(()=>{
     const {project:p,latestStable,maintainers}=request.data
     const selected=favorites.data?.favorites.includes(p.id)??false
-    const tabs=[['overview',t('介绍','Overview')],['versions',t('版本','Versions')],['comments',t('评论','Comments')],['feedback',t('反馈','Feedback')]]
-    const current=(key:string,value:string)=>{
-      const next=new URLSearchParams(query)
-      if(value)next.set(key,value);else next.delete(key)
-      next.delete('page');setQuery(next)
-    }
+    const tabs=[['overview',BookOpen,t('介绍','Overview')],['versions',Tags,t('版本','Versions')],
+      ['comments',MessageSquare,t('评论','Comments')],['feedback',MessageSquareWarning,t('反馈','Feedback')]] as const
     return <>
-      <header className="project-head"><ModIcon hash={p.icon} name={p.name}/><div><h1>{p.name}</h1><p>{p.summary}</p>
-        <div className="metadata"><code>{p.internalId}</code><Link to={'/user/'+p.username}>{p.titleAuthor||p.username}</Link>
-        {maintainers.map(m=><Link key={m.username} to={'/user/'+m.username}>{m.displayName}</Link>)}</div></div>
+      <header className="project-head mod-project-head"><ModIcon hash={p.icon} name={p.name}/><div>
+        <div className="project-identity">
+          <Link to={'/user/'+p.username}>{p.titleAuthor||p.username}</Link><span aria-hidden>/</span><h1>{p.name}</h1>
+        </div>
+        <p>{p.summary}</p>
+        <div className="metadata"><code>{p.internalId}</code>
+          {maintainers.map(m=><Link key={m.username} to={'/user/'+m.username}>{m.displayName}</Link>)}</div></div>
         <div className="project-actions">{latestStable?.file.url&&<a className="button primary" href={latestStable.file.url}><ArrowDownToLine size={17}/>{t('下载','Download')} {latestStable.version}</a>}
           {session?.user?<button type="button" aria-pressed={selected} disabled={actions.busy} onClick={()=>void actions.call(async()=>{
             await api('/projects/'+id+'/favorite',{method:'PUT',data:{enabled:!selected}});favorites.reload();request.reload()
           })}><Bookmark size={17}/>{selected?t('已收藏','Saved'):t('收藏','Save')}</button>:<Link className="button" to={'/login?return='+encodeURIComponent('/mods/project/'+slug)}>{t('登录后收藏','Sign in to save')}</Link>}</div>
       </header>
-      {latestStable&&<div className="compat-line"><strong>{t('最新稳定版','Latest stable')}</strong><span>Horizon {latestStable.api}</span>
-        <span>{latestStable.platforms.join(' · ')}</span><span>{latestStable.nclrVersions.length?'NCLR '+latestStable.nclrVersions.join(', '):t('NCLR 版本兼容性未知','NCLR compatibility unknown')}</span></div>}
       <SubmitState action={actions}/>
-      <div className="tab-strip" aria-label={t('项目详情','Project details')}>{tabs.map(([key,label])=><button key={key} aria-pressed={tab===key}
-        onClick={()=>current('tab',key)}>{label}</button>)}</div>
+      {latestStable&&<div className="project-compat-mobile">
+        <span>Horizon {latestStable.api}</span><span>{latestStable.platforms.join(' · ')}</span>
+        <span>{latestStable.nclrVersions.length?'NCLR '+latestStable.nclrVersions.join(', '):t('NCLR 版本兼容性未知','NCLR compatibility unknown')}</span>
+      </div>}
+      <nav className="tab-strip project-tabs" aria-label={t('项目详情','Project details')}>
+        {tabs.map(([key,Icon,label])=>{
+          const next=new URLSearchParams(query)
+          next.delete('page')
+          if(key==='overview')next.delete('tab')
+          else next.set('tab',key)
+          const search=next.toString()
+          return <Link key={key} aria-current={tab===key?'page':undefined}
+            to={{search:search?'?'+search:''}}><Icon size={17}/>{label}</Link>
+        })}
+      </nav>
       <div className="catalog-columns project-body"><div>
-        {tab==='overview'&&<><section><h2>{t('关于此模组','About this mod')}</h2>{p.description?<Rich text={p.description}/>:<Empty>{t('暂无详细介绍','No detailed description')}</Empty>}</section>
+        {tab==='overview'&&<><section className="project-readme"><h2><FileText size={17}/>{t('关于此模组','About this mod')}</h2>
+          <div>{p.description?<Rich text={p.description}/>:<Empty>{t('暂无详细介绍','No detailed description')}</Empty>}</div></section>
           {p.screenshots.length>0&&<section><h2>{t('截图','Screenshots')}</h2><div className="screenshots">{p.screenshots.map((img,i)=>
             <a href={fileImage(img)} target="_blank" rel="noreferrer" key={img}><img loading="lazy" alt={t('模组截图 ','Mod screenshot ')+(i+1)} src={fileImage(img)}/></a>)}</div></section>}
           {latestStable&&<section><h2>{t('依赖关系','Dependencies')}</h2>{latestStable.dependencies.length?
@@ -139,7 +154,13 @@ export function Project() {
         </section>}
         {tab==='comments'&&<Comments path={'/projects/'+id+'/comments'}/>}
         {tab==='feedback'&&<FeedbackPanel slug={slug}/>}
-      </div><aside className="home-side"><section><h2>{t('项目信息','Project information')}</h2><dl className="info-pairs">
+      </div><aside className="home-side project-sidebar">
+        {latestStable&&<section><h2><Tags size={16}/>{t('最新稳定版','Latest stable')}</h2>
+          <div className="stable-meta"><Link to="?tab=versions">{latestStable.version}</Link><DateText value={latestStable.publishedAt}/></div>
+          <p>Horizon {latestStable.api} · {latestStable.platforms.join(' · ')}</p>
+          <p className="dim">{latestStable.nclrVersions.length?'NCLR '+latestStable.nclrVersions.join(', '):t('NCLR 版本兼容性未知','NCLR compatibility unknown')}</p>
+        </section>}
+        <section><h2>{t('项目信息','Project information')}</h2><dl className="info-pairs">
         <div><dt>{t('许可证','License')}</dt><dd>{p.license}</dd></div><div><dt>{t('完整传输','Completed transfers')}</dt><dd>{p.transfers}</dd></div>
         <div><dt>{t('收藏','Favorites')}</dt><dd>{p.favorites}</dd></div><div><dt>{t('更新日期','Updated')}</dt><dd><DateText value={p.updatedAt}/></dd></div>
       </dl><div className="stack links">{p.sourceUrl&&<a href={p.sourceUrl} rel="noreferrer">{t('查看源码','View source')}</a>}{p.issuesUrl&&<a href={p.issuesUrl} rel="noreferrer">{t('外部反馈','External issue tracker')}</a>}

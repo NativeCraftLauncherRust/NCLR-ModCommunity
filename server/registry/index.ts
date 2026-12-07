@@ -52,9 +52,10 @@ export function snapshot() {
       return { path:`snapshots/${revision}/${name}`,sha256:digest(bytes),size:bytes.length }
     }
     const projects=all<Project>("SELECT * FROM projects WHERE status='published' ORDER BY id")
-    const versions=all<Version>("SELECT * FROM versions WHERE status='published' ORDER BY project_id,published_at,id")
-    const revocations=all(`SELECT project_id AS projectId,nullif(version,'') AS version,reason,created_at AS revokedAt
-      FROM revocations ORDER BY project_id,version`).map(r=>r.version ? r : {projectId:r.projectId,reason:r.reason,revokedAt:r.revokedAt})
+    const versions=all<Version>(`SELECT * FROM versions WHERE status IN ('published','archived','revoked')
+      AND published_at IS NOT NULL AND object_hash IS NOT NULL ORDER BY project_id,published_at,id`)
+    const revocations=all(`SELECT r.project_id AS projectId,p.internal_id AS internalId,p.name,nullif(r.version,'') AS version,
+      r.reason,r.created_at AS revokedAt FROM revocations r JOIN projects p ON p.id=r.project_id ORDER BY r.project_id,r.version`)
     const modMap=new Map(projects.map(p=>[p.internal_id,p.id]))
     const groups=new Map<string,Version[]>()
     for (const v of versions) {
@@ -71,8 +72,9 @@ export function snapshot() {
           const m=parse<Manifest>(v.manifest)
           const resolve=(d:Manifest['dependencies'][number])=>({...d,projectId:modMap.get(d.internalId)??null})
           return {version:v.version,apiVersion:v.api,gameVersions:parse(v.game_versions),nclrVersions:parse(v.nclr_versions),
-            platforms:parse(v.platforms),wasm:m.wasm,capabilities:m.capabilities,dependencies:m.dependencies.map(resolve),
+            platforms:parse(v.platforms),side:m.wasm?.side ?? m.side ?? 'client',wasm:m.wasm,capabilities:m.capabilities,dependencies:m.dependencies.map(resolve),
             conflicts:m.conflicts.map(resolve),channel:v.channel,changelog:v.changelog,publishedAt:v.published_at,
+            available:v.status==='published',revoked:v.status==='revoked',
             file:{id:v.id,name:v.filename,size:v.size,sha256:v.hash,url:config.origin+'/files/'+v.id}}
         })}]
     })

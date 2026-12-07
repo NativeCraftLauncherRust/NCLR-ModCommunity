@@ -16,7 +16,7 @@ const stages:Record<string,[string,string]>={
 export function Status({value}:{value:string}) {const {t}=useApp();return <span className={'state state-'+value}>{t(...(stages[value]??[value,value]))}</span>}
 type Asset={id:string;name:string;size:number;sha256:string;status:string;error:string|null;icon:string|null;
   metadata:{internalId:string;name:string;version:string;description:string;authors:string[];license:string;apiVersion:string;
-    wasm:{side:string};dependencies:{internalId:string;version:string}[]}|null}
+    wasm?:{side:string}|null;dependencies:{internalId:string;version:string}[]}|null}
 type WorkspaceProject={project:Project;versions:Version[];members:{username:string;displayName:string}[];
   analytics:{day:string;versionId:string;requests:number;transfers:number;views:number}[];
   favoriteHistory:{day:string;added:number;removed:number}[];
@@ -83,12 +83,13 @@ async function projectFields(form:FormData,project?:Project,asset?:Asset) {
     description:form.get('description'),tags:split(form.get('tags')),sourceUrl:form.get('sourceUrl')||null,issuesUrl:form.get('issuesUrl')||null,icon,screenshots}
 }
 export function Publish() {
-  const {t,caps}=useApp(),{slug}=useParams(),nav=useNavigate()
+  const {t,caps,session}=useApp(),{slug}=useParams(),nav=useNavigate()
   const [file,setFile]=useState<File>(),[progress,setProgress]=useState<{sent:number;rate:number;eta:number}>(),[asset,setAsset]=useState<Asset>(),
-    [error,setError]=useState<Error>(),[uploading,setUploading]=useState(false),[sent,setSent]=useState<{id:string;versionId?:string}>()
+    [error,setError]=useState<Error>(),[uploading,setUploading]=useState(false),[sent,setSent]=useState<{id:string;versionId?:string;published?:boolean}>()
   const xhr=useRef<XMLHttpRequest|null>(null),idem=useRef(''),generation=useRef(0),action=useAction()
   const input=useRef<HTMLInputElement>(null)
   const workspace=useData<WorkspaceProject>(slug?'/workspace/projects/'+encodeURIComponent(slug):null)
+  const admin=!!session?.user?.roles.includes('admin')
   useEffect(()=>()=>xhr.current?.abort(),[])
   useEffect(()=>{
     if(!asset||!['received','receiving'].includes(asset.status))return
@@ -148,8 +149,8 @@ export function Publish() {
       const version={uploadId:asset.id,changelog:form.get('changelog'),channel:form.get('channel'),platforms:form.getAll('platform'),
         gameVersions:split(form.get('gameVersions')),nclrVersions:split(form.get('nclrVersions'))}
       const draft=!slug&&form.get('intent')==='draft'
-      const result=slug?await api<{id:string}>('/workspace/projects/'+encodeURIComponent(slug)+'/versions',{method:'POST',data:version}):
-        await api<{id:string;versionId:string}>('/workspace/projects'+(draft?'/draft':''),{method:'POST',data:{project:await projectFields(form,undefined,asset),version}})
+      const result=slug?await api<{id:string;published?:boolean}>('/workspace/projects/'+encodeURIComponent(slug)+'/versions',{method:'POST',data:version}):
+        await api<{id:string;versionId:string;published?:boolean}>('/workspace/projects'+(draft?'/draft':''),{method:'POST',data:{project:await projectFields(form,undefined,asset),version}})
       if(draft)nav('/dashboard/projects/'+result.id)
       else setSent(result)
     })
@@ -157,14 +158,14 @@ export function Publish() {
   const meta=asset?.metadata
   return <><Head title={slug?t('上传新版本','Upload a version'):t('发布新模组','Publish a mod')}
     description={slug&&workspace.data?workspace.data.project.name:t('上传 .hmod 文件，确认识别结果后提交审核。','Upload an .hmod package, review its metadata and submit it for review.')}/>
-    {sent?<div className="panel stack"><FileCheck size={28}/><h2>{t('已提交人工审核','Submitted for review')}</h2>
-      <p>{t('审核结果会发送到通知中心。','Review results appear in Notifications.')}</p>
+    {sent?<div className="panel stack"><FileCheck size={28}/><h2>{sent.published?t('已发布','Published'):t('已提交人工审核','Submitted for review')}</h2>
+      <p>{sent.published?t('管理员投稿直接发布，无需进入审核队列。','Administrator submissions publish directly without review.'):t('审核结果会发送到通知中心。','Review results appear in Notifications.')}</p>
       <div><button className="primary" onClick={()=>nav('/dashboard/projects/'+(slug??sent.id))}>{t('查看项目','View project')}</button></div></div>:<>
       <div className="upload-zone" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();choose(e.dataTransfer.files[0])}}>
         <CloudUpload size={32}/><strong>{t('将 .hmod 文件拖到这里','Drop an .hmod package here')}</strong>
         <input className="file-picker" ref={input} type="file" aria-label={t('选择 .hmod 文件','Choose .hmod file')} accept=".hmod" onChange={e=>{choose(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
         <button type="button" className="primary" onClick={()=>input.current?.click()}>{t('选择文件','Choose file')}</button>
-        <span className="dim">{t('单个文件上限','Maximum size')} {bytes(caps?.maxUploadBytes??16*1024**2)}</span>
+        {caps&&<span className="dim">{t('单个文件上限','Maximum size')} {bytes(caps.maxUploadBytes)}</span>}
       </div>
       {error&&<Notice error={error} retry={file?()=>transfer(file,idem.current):undefined}/>}
       {(file||asset)&&<div className="panel stack upload-state"><div className="section-heading"><strong><Package size={18}/> {file?.name??asset?.name}</strong>
@@ -190,7 +191,7 @@ export function Publish() {
           <label>{t('已验证的游戏版本','Verified game versions')}<input name="gameVersions" placeholder="26.3"/></label>
           <label>{t('已验证的 NCLR 版本','Verified NCLR versions')}<input name="nclrVersions" placeholder={t('逗号分隔','Comma separated')}/></label>
         </div></details>
-        <div className="row"><button className="primary" disabled={action.busy}>{t('提交审核','Submit for review')}</button>
+        <div className="row"><button className="primary" disabled={action.busy}>{admin?t('直接发布','Publish now'):t('提交审核','Submit for review')}</button>
           {!slug&&<button type="submit" name="intent" value="draft" disabled={action.busy}>{t('保存草稿','Save draft')}</button>}</div><SubmitState action={action}/>
       </form>}
     </>}</>

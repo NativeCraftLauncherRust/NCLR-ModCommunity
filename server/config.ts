@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 
 export const root = fileURLToPath(new URL('..', import.meta.url))
+export const maxPackageBytes = 50 * 1024 ** 2
 const env = process.env
 const production = env.NODE_ENV === 'production'
 const bool = (name: string, fallback = false) => env[name] === undefined ? fallback : z.enum(['0','1']).parse(env[name]) === '1'
@@ -25,7 +26,7 @@ export const config = {
   data: resolve(env.DATA_DIR ?? resolve(root, '.v2-local')),
   website: resolve(env.WEBSITE_DIST ?? resolve(root, '../dist')),
   spa: resolve(env.COMMUNITY_DIST ?? resolve(root, 'apps/community/dist')),
-  uploadMax: number('UPLOAD_MAX_BYTES', 16 * 1024 ** 2, 32 * 1024 ** 2),
+  uploadMax: number('UPLOAD_MAX_BYTES', maxPackageBytes, maxPackageBytes),
   stageMax: number('STAGING_MAX_BYTES', 1024 ** 3),
   stageUser: number('STAGING_USER_BYTES', 64 * 1024 ** 2),
   objectsMax: number('OBJECTS_MAX_BYTES', 14 * 1024 ** 3),

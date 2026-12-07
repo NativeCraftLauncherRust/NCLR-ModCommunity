@@ -56,7 +56,8 @@ export function versionView(x:Version, owner = false) {
   const manifest = parse<Manifest>(x.manifest)
   return { id:x.id,version:x.version,name:x.name,changelog:x.changelog,channel:x.channel,api:x.api,
     gameVersions:parse<string[]>(x.game_versions),nclrVersions:parse<string[]>(x.nclr_versions),platforms:parse<string[]>(x.platforms),
-    side:manifest.wasm?.side, dependencies:manifest.dependencies,conflicts:manifest.conflicts,
+    side:manifest.wasm?.side ?? manifest.side ?? 'client',
+    dependencies:manifest.dependencies,conflicts:manifest.conflicts,
     file:{name:x.filename,size:x.size,sha256:x.hash,url:x.status === 'published' ? '/files/'+x.id : null},
     status:x.status,note:owner || x.status === 'revoked' ? x.note : null,publishedAt:x.published_at,createdAt:x.created_at,
     ...(owner ? { uploadId:x.upload_id, manifest } : {}),
@@ -148,6 +149,18 @@ projects.get('/projects/:slug/versions',c=>{
   const filtered=versions.filter(v=>compatible(c,v) && (!channel || v.channel===channel))
   return cached(c,paged(filtered.slice(p.offset,p.offset+p.limit+1).map(v=>versionView(v)),p))
 })
+const downloadable = `v.status='published' AND p.status IN ('published','unlisted')
+  AND v.object_hash IS NOT NULL AND NOT EXISTS(
+    SELECT 1 FROM revocations r WHERE r.project_id=p.id AND (r.version='' OR r.version=v.version))`
+
+projects.get('/projects/:slug/versions/:version',c=>{
+  const p=visible(c,c.req.param('slug'))
+  const version=found(one<Version>(`SELECT v.* FROM versions v JOIN projects p ON p.id=v.project_id
+    WHERE p.id=? AND v.version=? AND ${downloadable}`,p.id,c.req.param('version')))
+  if (!compatible(c,version)) fail(404,'not_found','No downloadable release matches the requested compatibility.')
+  return cached(c,{...versionView(version),projectId:p.id,slug:p.slug,
+    appUrl:p.status==='published'?`nclr://mods/${p.id}?version=${encodeURIComponent(version.version)}`:null})
+})
 projects.get('/projects/:slug/related',c=>{
   const x=visible(c,c.req.param('slug'))
   return cached(c,{items:all<Project>(`SELECT ${projectBasics} FROM projects p JOIN users u ON u.id=p.owner_id
@@ -192,7 +205,7 @@ function prepared(user:string,x:z.infer<typeof versionInput>) {
   if (upload.status !== 'ready' || !upload.metadata || !upload.hash) fail(409,'upload_not_ready','Wait for successful package checks.')
   return { upload, manifest:parse<Manifest>(upload.metadata) }
 }
-function submit(project:string,user:string,x:z.infer<typeof versionInput>,validated:ReturnType<typeof prepared>) {
+function submit(project:string,user:string,x:z.infer<typeof versionInput>,validated:ReturnType<typeof prepared>,publish=false) {
   const {upload, manifest} = validated
   if (one("SELECT 1 FROM versions WHERE project_id=? AND version=? AND status NOT IN ('rejected','changes')",project,manifest.version))
     fail(409,'duplicate_version','This version already exists.')
@@ -203,7 +216,47 @@ function submit(project:string,user:string,x:z.infer<typeof versionInput>,valida
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?)`,v,project,upload.id,user,manifest.version,x.name ?? manifest.version,x.changelog,x.channel,
   manifest.apiVersion,json([...new Set(x.gameVersions)]),json([...new Set(x.nclrVersions)]),json([...new Set(x.platforms)]),json(manifest),upload.filename,upload.size,upload.hash,now())
   audit(user,'version.submit',v,{project})
+  if (publish) publishPending(v,user,'Published by administrator without review.')
   return v
+}
+
+/** Publish a validated pending version and its project, mirroring an approved review. */
+function publishPending(versionId:string,actor:string,note:string) {
+  const v=found(one<Version>('SELECT * FROM versions WHERE id=?',versionId))
+  if (v.status!=='pending') fail(409,'review_complete','This submission has already been reviewed.')
+  const p=getProject(v.project_id), time=now()
+  if (p.status==='revoked') fail(409,'project_revoked','This project was revoked.')
+  if (one("SELECT 1 FROM revocations WHERE project_id=? AND (version='' OR version=?)",p.id,v.version)) fail(409,'version_revoked','This version has been revoked.')
+  if (!one('SELECT 1 FROM objects WHERE hash=?',v.hash)) {
+    const used=one<{bytes:number}>('SELECT coalesce(sum(size),0) bytes FROM objects')?.bytes ?? 0
+    if (used+v.size>config.objectsMax || storage.free()<config.diskFree) fail(507,'storage_capacity','Published file storage is full.')
+  }
+  const manifest=parse<Manifest>(v.manifest)
+  storage.promote(v.upload_id as string,v.hash)
+  run('INSERT INTO objects VALUES(?,?,?) ON CONFLICT DO NOTHING',v.hash,v.size,time)
+  run("UPDATE versions SET status='published',note=?,object_hash=?,published_at=? WHERE id=?",note,v.hash,time,versionId)
+  run(`UPDATE projects SET status=CASE WHEN published_at IS NULL THEN 'published' ELSE status END,
+    published_at=coalesce(published_at,?),updated_at=? WHERE id=?`,time,time,p.id)
+  if (!p.published_at || p.status==='published') {
+    run('INSERT INTO posts(id,user_id,project_id,version_id,kind,body,created_at) VALUES(?,?,?,?,?,?,?)',
+      id(),p.owner_id,p.id,v.id,p.published_at?'version':'release',v.changelog,time)
+    for (const f of all<{user_id:string}>('SELECT user_id FROM follows WHERE followed_id=? UNION SELECT user_id FROM favorites WHERE project_id=?',p.owner_id,p.id))
+      notify(f.user_id,'version_update',{project:p.slug,version:v.version})
+  }
+  run('INSERT INTO review_history VALUES(?,?,?,?,?,?)',id(),v.id,actor,'approve',note,time)
+  audit(actor,'version.review',v.id,{decision:'approve',automatic:true,note})
+  notify(v.submitter,'published',{project:p.slug,version:v.version})
+  reindex(p.id)
+  enqueue('registry','snapshot')
+  if (v.upload_id) remove(storage.stage(v.upload_id))
+  return v.id
+}
+
+const isAdmin = (c:C) => permits(c.get('session'),'admin')
+async function verifyPackage(uploadId:string,user:string) {
+  const upload=found(one<Upload>('SELECT * FROM uploads WHERE id=? AND user_id=?',uploadId,user))
+  if (!upload.hash || await fileDigest(storage.stage(upload.id)).catch(()=>null)!==upload.hash)
+    fail(409,'file_integrity','The upload could not be verified.')
 }
 workspaces.get('/overview',c=>{
   const u=requireSession(c).user_id
@@ -225,7 +278,7 @@ workspaces.get('/projects',c=>{
     EXISTS(SELECT 1 FROM members m WHERE m.project_id=p.id AND m.user_id=?) ORDER BY p.updated_at DESC,p.id LIMIT ? OFFSET ?`,u,u,p.limit+1,p.offset)
   return c.json(paged(rows.map(projectView),p))
 })
-function createProject(user:string,p:z.infer<typeof projectInput>,validated:ReturnType<typeof prepared>,status:'draft'|'pending') {
+function createProject(user:string,p:z.infer<typeof projectInput>,validated:ReturnType<typeof prepared>,status:'draft'|'pending'|'published') {
   const {upload,manifest}=validated
   const project=id()
   checkMedia(user,p)
@@ -241,12 +294,14 @@ workspaces.post('/projects',async c=>{
   const u=requireSession(c).user_id
   throttle('submit',u,32,3600)
   const x=await body(c,z.object({project:projectInput,version:versionInput}))
+  const publish=isAdmin(c)
+  if (publish) await verifyPackage(x.version.uploadId,u)
   return c.json(transaction(()=>{
     const prior=one<{project_id:string;id:string}>('SELECT project_id,id FROM versions WHERE upload_id=? AND submitter=?',x.version.uploadId,u)
     if (prior) return {id:prior.project_id,versionId:prior.id}
     const validated=prepared(u,x.version)
-    const project=createProject(u,x.project,validated,'pending')
-    return { id:project,versionId:submit(project,u,x.version,validated) }
+    const project=createProject(u,x.project,validated,publish?'published':'pending')
+    return { id:project,versionId:submit(project,u,x.version,validated,publish),published:publish }
   }),201)
 })
 workspaces.post('/projects/draft',async c=>{
@@ -290,14 +345,16 @@ workspaces.post('/projects/:slug/versions',async c=>{
   throttle('submit',s.user_id,32,3600)
   const p=getProject(c.req.param('slug'))
   manageable(c,p)
+  const publish=isAdmin(c)&&canEdit(c,p)
+  if (publish) await verifyPackage(x.uploadId,s.user_id)
   return c.json(transaction(()=>{
     const prior=one<{id:string}>('SELECT id FROM versions WHERE project_id=? AND upload_id=? AND submitter=?',p.id,x.uploadId,s.user_id)
     if (prior) return { id:prior.id }
     const validated=prepared(s.user_id,x)
     if (p.status==='revoked') fail(409,'project_revoked','This project was revoked.')
     if (p.internal_id!==validated.manifest.internalId) fail(409,'mod_id_mismatch','The package mod ID differs from the project.')
-    if (['rejected','draft'].includes(p.status)) run("UPDATE projects SET status='pending' WHERE id=?",p.id)
-    return { id:submit(p.id,s.user_id,x,validated) }
+    if (['rejected','draft'].includes(p.status)) run("UPDATE projects SET status=? WHERE id=?",publish?'published':'pending',p.id)
+    return { id:submit(p.id,s.user_id,x,validated,publish),published:publish }
   }),201)
 })
 workspaces.put('/projects/:slug/members/:username',async c=>{
@@ -349,38 +406,16 @@ moderation.post('/reviews/:id',async c=>{
     if (current.status!=='pending') fail(409,'review_complete','This submission has already been reviewed.')
     const p=getProject(v.project_id), time=now()
     if (x.decision==='approve') {
-      if (p.status==='revoked') fail(409,'project_revoked','This project was revoked.')
-      if (one("SELECT 1 FROM revocations WHERE project_id=? AND (version='' OR version=?)",p.id,v.version)) fail(409,'version_revoked','This version has been revoked.')
-      if (!one('SELECT 1 FROM objects WHERE hash=?',v.hash)) {
-        const used=one<{bytes:number}>('SELECT coalesce(sum(size),0) bytes FROM objects')?.bytes ?? 0
-        if (used+v.size>config.objectsMax || storage.free()<config.diskFree) fail(507,'storage_capacity','Published file storage is full.')
-      }
-      const manifest=parse<Manifest>(v.manifest)
-      for (const requirement of manifest.dependencies.filter(d=>d.kind==='required')) {
-        if (!one(`SELECT 1 FROM projects p JOIN versions v ON v.project_id=p.id WHERE p.internal_id=? AND p.status='published' AND v.status='published'`,requirement.internalId))
-          fail(409,'dependency_unavailable','A required package dependency is unavailable.')
-      }
-      storage.promote(v.upload_id as string,v.hash)
-      run('INSERT INTO objects VALUES(?,?,?) ON CONFLICT DO NOTHING',v.hash,v.size,time)
-      run("UPDATE versions SET status='published',note=?,object_hash=?,published_at=? WHERE id=?",x.note,v.hash,time,key)
-      run(`UPDATE projects SET status=CASE WHEN published_at IS NULL THEN 'published' ELSE status END,
-        published_at=coalesce(published_at,?),updated_at=? WHERE id=?`,time,time,p.id)
-      if (!p.published_at || p.status==='published') {
-        run('INSERT INTO posts(id,user_id,project_id,version_id,kind,body,created_at) VALUES(?,?,?,?,?,?,?)',
-          id(),p.owner_id,p.id,v.id,p.published_at?'version':'release',v.changelog,time)
-        for (const f of all<{user_id:string}>('SELECT user_id FROM follows WHERE followed_id=? UNION SELECT user_id FROM favorites WHERE project_id=?',p.owner_id,p.id))
-          notify(f.user_id,'version_update',{project:p.slug,version:v.version})
-      }
-    } else {
-      run('UPDATE versions SET status=?,note=? WHERE id=?',x.decision==='reject'?'rejected':'changes',x.note,key)
-      if (!p.published_at && !one("SELECT 1 FROM versions WHERE project_id=? AND status='pending'",p.id))
-        run("UPDATE projects SET status='rejected',updated_at=? WHERE id=?",time,p.id)
+      publishPending(key,s.user_id,x.note)
+      return
     }
+    run('UPDATE versions SET status=?,note=? WHERE id=?',x.decision==='reject'?'rejected':'changes',x.note,key)
+    if (!p.published_at && !one("SELECT 1 FROM versions WHERE project_id=? AND status='pending'",p.id))
+      run("UPDATE projects SET status='rejected',updated_at=? WHERE id=?",time,p.id)
     run('INSERT INTO review_history VALUES(?,?,?,?,?,?)',id(),key,s.user_id,x.decision,x.note,time)
     audit(s.user_id,'version.review',key,x)
-    notify(v.submitter,x.decision==='approve'?'published':'review_result',{project:p.slug,version:v.version,decision:x.decision,note:x.note})
+    notify(v.submitter,'review_result',{project:p.slug,version:v.version,decision:x.decision,note:x.note})
     reindex(p.id)
-    if (x.decision==='approve') enqueue('registry','snapshot')
   })
   if (v.upload_id) remove(storage.stage(v.upload_id))
   return c.body(null,204)
@@ -413,8 +448,7 @@ workspaces.post('/versions/:id/archive',c=>{
 })
 files.get('/:id',c=>{
   const v=found(one<Version & Pick<Row,'project_status'>>(`SELECT v.*,p.status project_status FROM versions v JOIN projects p ON p.id=v.project_id
-    WHERE v.id=? AND v.status='published' AND p.status IN ('published','unlisted') AND v.object_hash IS NOT NULL AND NOT EXISTS(
-      SELECT 1 FROM revocations r WHERE r.project_id=p.id AND (r.version='' OR r.version=v.version))`,c.req.param('id')))
+    WHERE v.id=? AND ${downloadable}`,c.req.param('id')))
   const hash=v.object_hash as string
   throttle('download',c.get('ip'),600,60)
   if (c.req.method==='GET') record(v.project_id,v.id,'requests')

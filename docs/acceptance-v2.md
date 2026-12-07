@@ -6,6 +6,16 @@
 
 TypeScript、ESLint、40 项 Vitest、35 项原有 Registry Python 测试、24 页 Astro 构建和社区 Vite 构建通过。使用独立发布包安装生产依赖后，回环预检通过，官网 24 页与内部资源链接检查也通过。Playwright 有 4 项通过，桌面完整链路在两个移动机型配置下按设计跳过。
 
+2026-12-03 复检：TypeScript、ESLint、40 项 Vitest、社区 Vite 构建和 24 页 Astro 构建再次通过；Playwright 桌面 Chromium 2 项通过，iPhone/iPad WebKit 各 1 项通过、2 项按设计跳过。测试使用真实 Horizon 包，与服务器更换无关，仍为本地 macOS 验收。
+
+2026-12-05 导航切换动画：社区导航使用可滑动选中指示器，移动底栏同步显示顶部横线，内容路由淡入。桌面 Chromium 和 iPhone 视口均已验证初始对齐、切换期间位移和最终对齐；prefers-reduced-motion 下过渡为 0 秒。使用 Node.js 24.19 复检 TypeScript、ESLint、Vite 生产构建和 42 项 Vitest，均通过。香港服务器的公网 `/mods/` 入口也完成相同桌面与 iPhone 检查。
+
+2026-12-05 全站中性灰视觉：`/mods/` 使用不饱和度纯灰背景与相邻 5% 明度台阶（浅色 #FFFFFF、#F2F2F2、#E6E6E6、#D9D9D9、#CCCCCC），卡片、筛选栏和表单容器以相邻灰色或轻投影代替常规描边；文字与图标另设更强对比，深色主题采用对应中性深灰。首页、发现、项目、登录、深色和 iPhone 视口在 Chromium 中无页面错误；键盘焦点环保持可见，对比度扫描无低于 4.5:1 的正文。社区动态发布面板与首条动态保留 16px 间距；生产构建、TypeScript 与 42 项 Vitest 通过，公网入口已完成资源与导航复核。
+
+2026-12-05 发现页布局：标题到搜索区、搜索区到内容、筛选与结果列以及排序栏到列表的桌面间距统一为 16px；移动端为 12px。搜索、筛选和排序容器使用白色背景，内部输入、下拉和视图切换保留灰色控件。Chromium 实测三处桌面间距均为 16px，无横溢或页面错误；生产构建与 42 项 Vitest 通过。
+
+2026-12-05 后台信息密度：用户、项目等数据列表一级仅显示名称、状态、角色等摘要，管理表单和原因输入收进每行的“更多操作”菜单；审核队列的操作表单收进“审核操作”折叠项。复测用户行约 76px、项目行约 79px，菜单可展开提交表单，桌面无横溢或页面错误；移动端数据菜单改为贴近底部的可滚动浮层。
+
 ## 功能验证
 
 - Chromium 端到端使用来自 NCLR 的真实 wasm_smoke.hmod。原始 SHA-256 为 8410c4d1b41bfd84fb133ef0bd517986811c322ab7e7ccd962d9c9759f8df239。上传后识别模组 ID、0.1.0、Horizon API 0.2、作者及文件哈希。
@@ -32,7 +42,7 @@ TypeScript、ESLint、40 项 Vitest、35 项原有 Registry Python 测试、24 �
 | /api/v1/projects?q=模组 | 2.81 ms | 4.09 ms |
 | /mods/discover | 2.03 ms | 3.75 ms |
 
-同一采样时段 API RSS 约 123 MiB，执行器 RSS 约 62 MiB。社区入口 JS 约 289 kB，gzip 约 93 kB。Markdown 与业务页面按需加载。该测量主要覆盖回环开销和小数据 SQLite 路径。雨云 4C4G、真实磁盘容量和 25Mbps 带宽需在未来的内部部署环境确认。
+同一采样时段 API RSS 约 123 MiB，执行器 RSS 约 62 MiB。社区入口 JS 约 289 kB，gzip 约 93 kB。Markdown 与业务页面按需加载。该测量主要覆盖回环开销和小数据 SQLite 路径。新主机为 4C4G、97GB 根分区（2026-12-03 复核可用约 91GB），实际带宽与经过 Nginx 的生产下载性能仍需在未来的内部部署环境确认。
 
 ## 待验证条件
 

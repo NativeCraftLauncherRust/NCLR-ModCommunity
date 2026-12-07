@@ -1,9 +1,10 @@
 import { useState,type FormEvent } from 'react'
 import { Link,useNavigate,useSearchParams } from 'react-router-dom'
-import { api,type Session,type User } from './api'
+import { api,bytes,type Session,type User } from './api'
 import { useApp } from './context'
 import { DateText,Head,Pending,SubmitState,useAction,useData } from './ui'
 import { Turnstile,useChallenge } from './turnstile'
+import { compressAvatar } from './image'
 
 // eslint-disable-next-line no-control-regex -- Reject control characters before using this value.
 const safeReturn=(value:string|null)=>value&&/^\/mods\/(?![/\\])[^\x00-\x20\\]*$/.test(value)?value.slice(5):'/'
@@ -35,8 +36,8 @@ export function Account({mode}:{mode:'login'|'register'|'recover'}) {
     <form className="panel stack" onSubmit={submit}><label>{t('用户名','Username')}<input name="username" autoComplete="username" required minLength={3} maxLength={32}/></label>
       {mode==='recover'&&<label>{t('一次性恢复码','Single-use recovery code')}<input name="code" required minLength={24} maxLength={24} autoComplete="off"/></label>}
       <label>{mode==='recover'?t('新密码','New password'):t('密码','Password')}<input type="password" name="password"
-        autoComplete={mode==='login'?'current-password':'new-password'} required minLength={mode==='login'?1:12} maxLength={256}/></label>
-      {mode==='register'&&<><p className="dim">{t('密码至少 12 位。用户名可使用英文字母、数字、下划线与连字符。','Use at least 12 password characters. Usernames use English letters, numbers, underscores and hyphens.')}</p>
+        autoComplete={mode==='login'?'current-password':'new-password'} required minLength={mode==='login'?1:8} maxLength={256}/></label>
+      {mode==='register'&&<><p className="dim">{t('密码至少 8 位。用户名可使用英文字母、数字、下划线与连字符。','Use at least 8 password characters. Usernames use English letters, numbers, underscores and hyphens.')}</p>
         <p className="dim"><Link to="/terms">{t('服务条款','Terms')}</Link> · <Link to="/privacy">{t('隐私政策','Privacy')}</Link></p>
         <Turnstile action="register" siteKey={challenge.siteKey} cycle={challenge.cycle} onToken={challenge.onToken}/>
         {caps?.features.registration===false&&<p className="notice">{t('当前暂停注册。','Registration is currently closed.')}</p>}</>}
@@ -59,17 +60,25 @@ export function SettingsPage() {
   const [codes,setCodes]=useState<string[]>([])
   const user=session?.user as User
   const [avatar,setAvatar]=useState(user.avatar)
+  const [photo,setPhoto]=useState<File>()
+  const [photoError,setPhotoError]=useState<string>()
   const profile=(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault()
     const data=new FormData(e.currentTarget)
     void profileAction.call(async()=>{
-      let hash=avatar
-      const photo=data.get('avatar')
-      if(photo instanceof File&&photo.size) hash=(await api<{hash:string}>('/media',{method:'POST',raw:photo})).hash
+      const hash=photo?(await api<{hash:string}>('/media/avatar',{method:'POST',raw:photo})).hash:avatar
       await api('/api/auth/profile',{method:'PATCH',data:{displayName:data.get('displayName'),bio:data.get('bio'),private:data.has('private'),avatar:hash,
         preferences:Object.fromEntries(prefKeys.map(([key])=>[key,data.has(key)]))}})
-      setAvatar(hash);await refresh()
+      setAvatar(hash);setPhoto(undefined);await refresh()
     })
+  }
+  const chooseAvatar=async(input:HTMLInputElement)=>{
+    const file=input.files?.[0]
+    setPhotoError(undefined)
+    if(!file)return setPhoto(undefined)
+    try {setPhoto(await compressAvatar(file))}
+    catch(error){input.value='';setPhoto(undefined);setPhotoError(t('无法压缩这张图片。'+(error instanceof Error&&error.message?' '+error.message:''),
+      'This image could not be compressed.'+(error instanceof Error&&error.message?' '+error.message:'')))}
   }
   const form=(e:FormEvent<HTMLFormElement>,action:ReturnType<typeof useAction>,path:string,method:string,after?:(value:{recoveryCodes?:string[]})=>void)=>{
     e.preventDefault();const node=e.currentTarget;const data=Object.fromEntries(new FormData(node))
@@ -80,8 +89,10 @@ export function SettingsPage() {
       <section className="panel"><h2>{t('个人资料','Profile')}</h2><form className="stack" onSubmit={profile}>
         <label>{t('显示名称','Display name')}<input name="displayName" defaultValue={user.displayName} required maxLength={80}/></label>
         <label>{t('个人介绍','Bio')}<textarea name="bio" maxLength={1000} defaultValue={user.bio}/></label>
-        <label>{t('头像','Avatar')}<input name="avatar" type="file" accept="image/png,image/jpeg,image/webp"/></label>
-        {avatar&&<button type="button" onClick={()=>setAvatar(null)}>{t('移除头像','Remove avatar')}</button>}
+        <label>{t('头像','Avatar')}<input name="avatar" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void chooseAvatar(e.currentTarget)}/></label>
+        <p className="dim" role={photoError?'alert':undefined}>{photoError??(photo?t('已压缩到 '+bytes(photo.size),'Compressed to '+bytes(photo.size)):
+          t('PNG、JPEG 或 WebP，上传前自动压缩，最大 150 KiB。','PNG, JPEG or WebP. Compressed before upload, maximum 150 KiB.'))}</p>
+        {(photo||avatar)&&<button type="button" onClick={()=>{setAvatar(null);setPhoto(undefined);setPhotoError(undefined)}}>{t('移除头像','Remove avatar')}</button>}
         <label className="check"><input type="checkbox" name="private" defaultChecked={!!user.private}/>{t('隐藏个人主页的资料与活动','Hide profile details and activity')}</label>
         <details><summary>{t('通知偏好','Notification preferences')}</summary>
           {prefKeys.map(([key,zh,en])=><label key={key} className="check"><input type="checkbox" name={key} defaultChecked={user.preferences[key]!==false}/>{t(zh,en)}</label>)}</details>
@@ -91,7 +102,7 @@ export function SettingsPage() {
         <form className="stack" onSubmit={e=>form(e,security,'password','PATCH',()=>{request.reload();void refresh()})}>
           {user.passwordConfigured ? <label>{t('当前密码','Current password')}<input name="current" type="password" autoComplete="current-password" required/></label> :
             <p>{t('首次设置密码需要在 GitHub 登录后五分钟内完成。','Set your first password within five minutes of signing in with GitHub.')}</p>}
-          <label>{t('新密码','New password')}<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required/></label>
+          <label>{t('新密码','New password')}<input name="password" type="password" autoComplete="new-password" minLength={8} maxLength={256} required/></label>
           <button disabled={security.busy}>{t('修改密码','Change password')}</button></form>
         <form className="stack separated" onSubmit={e=>form(e,security,'recovery-codes','POST',x=>setCodes(x.recoveryCodes??[]))}>
           <label>{t('输入密码以生成新的恢复码','Enter your password to regenerate recovery codes')}<input type="password" name="password" autoComplete="current-password" required/></label>

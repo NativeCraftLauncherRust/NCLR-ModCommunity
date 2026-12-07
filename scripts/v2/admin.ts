@@ -11,7 +11,7 @@ let muted=false
 const output=new Writable({write(chunk,_encoding,callback) { if(!muted) process.stdout.write(chunk);callback() }})
 const terminal=createInterface({input:process.stdin,output,terminal:true})
 try {
-  process.stdout.write('Administrator password (12–256 characters, hidden): ')
+  process.stdout.write('Administrator password (8–256 characters, hidden): ')
   muted=true
   const answer=await terminal.question('')
   muted=false

@@ -1,5 +1,6 @@
 import { Link,useLocation,useSearchParams } from 'react-router-dom'
 import type { FormEvent,ReactNode } from 'react'
+import { EllipsisVertical } from 'lucide-react'
 import { api,bytes,type Category,type Paged,type Version } from './api'
 import { useApp } from './context'
 import { DateText,Empty,Head,Pagination,Pending,Rich,SubmitState,useAction,useData } from './ui'
@@ -15,9 +16,6 @@ const sections=[
   ['announcements','公告','Announcements'],['storage','文件存储','Storage'],['jobs','后台任务','Jobs'],['audit','审计','Audit'],['health','健康状态','Health'],
 ] as const
 const reviewSections=['overview','reviews','reports','comments','posts']
-const featuredFields:Record<string,string[]>={collections:['title','username','active','featured'],users:['username','displayName','roles','disabled','deletionRequested'],projects:['slug','status','featured'],
-  versions:['slug','version','status'],reports:['kind','target','reason','status','resolution'],comments:['username','body','status'],posts:['kind','username','body','status'],
-  storage:['hash','size','referencesCount'],jobs:['kind','target','state','attempts','error'],audit:['action','target','actor','data'],announcements:['title','body','active']}
 const fieldNames:Record<string,[string,string]>={username:['用户名','Username'],displayName:['显示名称','Display name'],roles:['角色','Roles'],
   disabled:['已停用','Disabled'],deletionRequested:['删除申请','Deletion request'],slug:['项目','Project'],status:['状态','Status'],featured:['推荐位置','Feature position'],
   version:['版本','Version'],kind:['类型','Type'],target:['目标','Target'],reason:['原因','Reason'],resolution:['处理结果','Resolution'],body:['内容','Content'],
@@ -30,6 +28,24 @@ function ConfirmForm({children,onSubmit,label}:{children?:ReactNode;onSubmit:(f:
     <button className="primary" type="submit" disabled={action.busy}>{label??t('应用','Apply')}</button><SubmitState action={action}/></form>
 }
 function Reason(){const {t}=useApp();return <label>{t('操作原因','Reason')}<textarea name="reason" required minLength={3} maxLength={1000}/></label>}
+function RecordActions({children,label}:{children:ReactNode;label:string}) {
+  return <details className="record-menu"><summary aria-label={label} title={label}><EllipsisVertical size={17}/></summary>
+    <div className="record-menu-pop">{children}</div></details>
+}
+const primaryKeys:Record<string,string[]>={users:['username','displayName'],projects:['slug','status'],versions:['slug','version'],
+  reports:['kind','status'],comments:['username','status'],posts:['kind','username','status'],collections:['title','username','active'],
+  jobs:['kind','state','attempts'],audit:['action','actor'],announcements:['title','active'],storage:['hash']}
+const secondaryKeys:Record<string,string[]>={users:['roles','disabled','deletionRequested'],projects:['featured'],versions:[],
+  reports:['target','reason','resolution'],comments:['body'],posts:['body'],collections:['featured'],
+  jobs:['target','error'],audit:['target','data'],announcements:['body'],
+  storage:['size','referencesCount']}
+const summaryKey:Record<string,string>={users:'displayName',projects:'slug',versions:'slug',collections:'title',announcements:'title',jobs:'kind',storage:'hash'}
+function RecordValue({name,value}:{name:string;value:unknown}) {
+  if(value===null||value===undefined||value==='')return <span className="dim">—</span>
+  if(name==='status')return <Status value={String(value)}/>
+  if(name==='size')return <>{bytes(Number(value))}</>
+  return <span className={['hash','data','body'].includes(name)?'break':undefined}>{String(value)}</span>
+}
 function OverviewPage({canAdmin}:{canAdmin:boolean}) {
   const {t}=useApp(),request=useData<Overview>('/admin/overview')
   const metrics:Record<string,[string,string]>={users:['账户','Accounts'],projects:['公开项目','Public projects'],pending:['待审核','Pending review'],reports:['未处理举报','Open reports'],
@@ -58,16 +74,16 @@ function Reviews() {
   return <><div className="inline-form"><label>{t('审核状态','Review status')}<select value={status} onChange={e=>setQuery({status:e.currentTarget.value})}>
     {['pending','published','changes','rejected','revoked','archived'].map(key=><option key={key} value={key}>{({pending:t('待审核','Pending'),published:t('已发布','Published'),
       changes:t('需补充','Changes requested'),rejected:t('已拒绝','Rejected'),revoked:t('已撤销','Revoked'),archived:t('已归档','Archived')} as Record<string,string>)[key]}</option>)}</select></label></div>
-    <Pending {...request}>{request.data&&<>{request.data.items.length?<div className="stack">{request.data.items.map(x=><article className="panel" key={x.id}>
+    <Pending {...request}>{request.data&&<>{request.data.items.length?<div className="stack">{request.data.items.map(x=><article className="panel review-row" key={x.id}>
       <div className="section-heading"><h2>{x.projectName} <code>{x.version}</code></h2><Status value={x.status}/></div>
       <div className="metadata"><code>{x.internalId}</code><Link to={'/user/'+x.username}>@{x.username}</Link><span>{t('投稿者','Submitter')} @{x.submitter}</span>
         <span>Horizon {x.api}</span><span>{x.platforms.join(', ')}</span><span>{bytes(x.file.size)}</span></div>
-      <p className="break"><code>{x.file.sha256}</code></p><Rich text={x.changelog}/>{x.note&&<p>{x.note}</p>}
+      <p className="review-hash">{t('文件哈希','File hash')} <code>{x.file.sha256}</code></p><Rich text={x.changelog}/>{x.note&&<p>{x.note}</p>}
       <details><summary>{t('通过静态检查的元数据','Static validation metadata')}</summary><pre>{JSON.stringify(x.manifest,null,2)}</pre></details>
-      {x.status==='pending'&&<ConfirmForm label={t('提交审核结果','Submit review')} onSubmit={async data=>{
+      {x.status==='pending'&&<details className="review-actions"><summary>{t('审核操作','Review actions')}</summary><ConfirmForm label={t('提交审核结果','Submit review')} onSubmit={async data=>{
         await api('/admin/reviews/'+x.id,{method:'POST',data:{decision:data.get('decision'),note:data.get('reason'),confirm:true}});request.reload()
       }}><label>{t('审核决定','Decision')}<select name="decision"><option value="approve">{t('通过','Approve')}</option>
-        <option value="reject">{t('拒绝','Reject')}</option><option value="changes">{t('要求补充','Request changes')}</option></select></label><Reason/></ConfirmForm>}
+        <option value="reject">{t('拒绝','Reject')}</option><option value="changes">{t('要求补充','Request changes')}</option></select></label><Reason/></ConfirmForm></details>}
     </article>)}</div>:<Empty>{t('这个队列暂无投稿','No submissions in this queue')}</Empty>}<Pagination data={request.data}/></>}</Pending></>
 }
 function Taxonomy() {
@@ -109,15 +125,21 @@ function DataPage({section,superadmin}:{section:string;superadmin:boolean}) {
     if(section==='announcements')return <Announcement item={x} reload={request.reload}/>
   }
   return <>
-    {section==='jobs'&&<details className="panel"><summary>{t('创建任务','Queue a job')}</summary><ConfirmForm onSubmit={async f=>{
+    {section==='jobs'&&<details className="panel section-action"><summary>{t('创建任务','Queue a job')}</summary><ConfirmForm onSubmit={async f=>{
       await api('/admin/jobs',{method:'POST',data:{kind:f.get('kind'),confirm:true}});request.reload()
     }}><label>{t('任务','Job')}<select name="kind"><option value="integrity">{t('文件一致性检查','Storage integrity')}</option>
       <option value="registry">{t('生成签名索引','Generate signed index')}</option></select></label></ConfirmForm></details>}
-    {section==='announcements'&&<details className="panel"><summary>{t('新增公告','New announcement')}</summary><Announcement reload={request.reload}/></details>}
-    <Pending {...request}>{request.data&&<>{request.data.items.length?<div className="admin-list">{request.data.items.map(x=><article className="panel" key={x.id}>
-      <dl className="info-pairs">{(featuredFields[section]??[]).map(key=><div key={key}><dt>{t(...(fieldNames[key]??[key,key]))}</dt>
-        <dd className={['hash','data','body'].includes(key)?'break':undefined}>{key==='size'?bytes(Number(x[key])):String(x[key]??'—')}</dd></div>)}</dl>
-      {actions(x)}</article>)}</div>:<Empty/>}<Pagination data={request.data}/></>}</Pending>
+    {section==='announcements'&&<details className="panel section-action"><summary>{t('新增公告','New announcement')}</summary><Announcement reload={request.reload}/></details>}
+    <Pending {...request}>{request.data&&<>{request.data.items.length?<div className="admin-record-list">{request.data.items.map(x=><article className="admin-record" key={x.id}>
+      <div className="admin-record-main">
+        <div className="admin-record-title"><strong>{String(x[summaryKey[section]??primaryKeys[section][0]]??x.id)}</strong>
+          {primaryKeys[section].filter(key=>key!==summaryKey[section]).map(key=><div className="admin-record-meta" key={key}>
+            <span>{t(...(fieldNames[key]??[key,key]))}</span><RecordValue name={key} value={x[key]}/></div>)}</div>
+        <div className="admin-record-details">{secondaryKeys[section].map(key=><div key={key}>
+          <span>{t(...(fieldNames[key]??[key,key]))}</span><RecordValue name={key} value={x[key]}/></div>)}</div>
+      </div>
+      {actions(x)&&<RecordActions label={t('更多操作','More actions')}>{actions(x)}</RecordActions>}
+    </article>)}</div>:<Empty/>}<Pagination data={request.data}/></>}</Pending>
   </>
 }
 function Announcement({item,reload}:{item?:RecordRow;reload:()=>void}) {
