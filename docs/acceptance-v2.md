@@ -20,6 +20,8 @@ TypeScript、ESLint、40 项 Vitest、35 项原有 Registry Python 测试、24 �
 
 2026-12-07 模组图标：扫描器现在依次读取根 `icon.png`、`assets/<id>/icon.png` 和 `assets/<id>/logo.png`；没有图标声明的包由 worker 生成 256×256 WebP 占位图，上传完成即可在投稿页看到。本次 54 个包中 24 个由包内贴图拼合生成图标，16 个无贴图包使用统一占位图，其余保留原图标。公网 67 个项目的 `icon` 均非空，逐项请求 `/media/<hash>.webp` 均返回 200。
 
+2026-12-07 Modrinth 上游图标：对确认同源的 25 个移植项目改用 Modrinth 上游图标，覆盖 YUNG 结构系列、Macaw 系列、Crate/Ends/Nether/Ocean's Delight、Regions Unexplored、Silent's Gems、Wearable Lanterns 等；候选均核对项目作者、许可证与上游源码，并用上游 JAR 的资源路径与本地包比对。Additional Lights 与 Guard Villagers 的移植资源不来自同名上游项目，保留包内生成图标。图标统一转为 256×256 WebP，写入 `media` 与 `media_owners` 后重新生成签名索引 revision 74；公网 67 个项目全部带图标，逐项请求 200。
+
 ## 功能验证
 
 - Chromium 端到端使用来自 NCLR 的真实 wasm_smoke.hmod。原始 SHA-256 为 8410c4d1b41bfd84fb133ef0bd517986811c322ab7e7ccd962d9c9759f8df239。上传后识别模组 ID、0.1.0、Horizon API 0.2、作者及文件哈希。
