@@ -16,6 +16,8 @@ TypeScript、ESLint、40 项 Vitest、35 项原有 Registry Python 测试、24 �
 
 2026-12-05 后台信息密度：用户、项目等数据列表一级仅显示名称、状态、角色等摘要，管理表单和原因输入收进每行的“更多操作”菜单；审核队列的操作表单收进“审核操作”折叠项。复测用户行约 76px、项目行约 79px，菜单可展开提交表单，桌面无横溢或页面错误；移动端数据菜单改为贴近底部的可滚动浮层。
 
+2026-12-07 纯数据模组：Registry 扫描器接受无 `mod.wasm` 的 content mod，`rust`、`target` 保留目录名只在包根生效，ZIP 条目上限与 Horizon 的 65,536 一致。54 个本地 `.hmod` 全部通过结构、清单和资源校验；两个 Delight 包把不合法的 `26.07.01-horizon.3`、`2.5-horizon.4` 规范为 `26.7.1-horizon.3`、`2.5.0-horizon.4` 后通过。香港服务器发布 54 个项目，签名索引 revision 71 的公开目录包含 67 个项目、43 个无 WASM 版本；`zoom` 和 `regions_unexplored` 的公网下载字节与 SHA-256 已核对。
+
 ## 功能验证
 
 - Chromium 端到端使用来自 NCLR 的真实 wasm_smoke.hmod。原始 SHA-256 为 8410c4d1b41bfd84fb133ef0bd517986811c322ab7e7ccd962d9c9759f8df239。上传后识别模组 ID、0.1.0、Horizon API 0.2、作者及文件哈希。
