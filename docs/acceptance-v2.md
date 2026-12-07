@@ -18,6 +18,8 @@ TypeScript、ESLint、40 项 Vitest、35 项原有 Registry Python 测试、24 �
 
 2026-12-07 纯数据模组：Registry 扫描器接受无 `mod.wasm` 的 content mod，`rust`、`target` 保留目录名只在包根生效，ZIP 条目上限与 Horizon 的 65,536 一致。54 个本地 `.hmod` 全部通过结构、清单和资源校验；两个 Delight 包把不合法的 `26.07.01-horizon.3`、`2.5-horizon.4` 规范为 `26.7.1-horizon.3`、`2.5.0-horizon.4` 后通过。香港服务器发布 54 个项目，签名索引 revision 71 的公开目录包含 67 个项目、43 个无 WASM 版本；`zoom` 和 `regions_unexplored` 的公网下载字节与 SHA-256 已核对。
 
+2026-12-07 模组图标：扫描器现在依次读取根 `icon.png`、`assets/<id>/icon.png` 和 `assets/<id>/logo.png`；没有图标声明的包由 worker 生成 256×256 WebP 占位图，上传完成即可在投稿页看到。本次 54 个包中 24 个由包内贴图拼合生成图标，16 个无贴图包使用统一占位图，其余保留原图标。公网 67 个项目的 `icon` 均非空，逐项请求 `/media/<hash>.webp` 均返回 200。
+
 ## 功能验证
 
 - Chromium 端到端使用来自 NCLR 的真实 wasm_smoke.hmod。原始 SHA-256 为 8410c4d1b41bfd84fb133ef0bd517986811c322ab7e7ccd962d9c9759f8df239。上传后识别模组 ID、0.1.0、Horizon API 0.2、作者及文件哈希。

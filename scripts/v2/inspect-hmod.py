@@ -21,8 +21,13 @@ registry_package.MAX_PACKAGE_SIZE = int(max_package_bytes)
 try:
     result = registry_package.inspect_package(Path(package), Path(validator))
     with zipfile.ZipFile(package) as archive:
-        if "icon.png" in archive.namelist():
-            Path(icon).write_bytes(archive.read("icon.png"))
+        names = set(archive.namelist())
+        candidates = ["icon.png", f"assets/{result['internalId']}/icon.png",
+                      f"assets/{result['internalId']}/logo.png"]
+        for name in candidates:
+            if name in names:
+                Path(icon).write_bytes(archive.read(name))
+                break
     print(json.dumps({"ok": True, "metadata": result}, ensure_ascii=False))
 except RegistryError as error:
     print(json.dumps({"ok": False, "reason": " ".join(str(error).split())[:300]}))

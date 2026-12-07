@@ -31,8 +31,17 @@ async function scan(key:string) {
     }
     let image:string|null=null
     if (existsSync(icon)) image=await storeImage(readFileSync(icon),u.user_id).catch(()=>null)
+    if (!image) image=await fallbackIcon(result.metadata.internalId,u.user_id).catch(()=>null)
     run("UPDATE uploads SET status='ready',metadata=?,icon=? WHERE id=? AND status='received'",json(result.metadata),image,key)
   } finally { remove(icon) }
+}
+async function fallbackIcon(name:string,owner:string) {
+  const palette=['#6f7c8c','#7d6b8a','#8a7c6b','#6b8a7d','#8a6b6b','#6b7d8a']
+  let value=0
+  for (const char of name) value=(value*31+char.charCodeAt(0))>>>0
+  const initial=(name.match(/[a-z]/i)?.[0] ?? 'M').toUpperCase()
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="${palette[value%palette.length]}"/><text x="128" y="164" font-family="Arial,Helvetica,sans-serif" font-size="112" font-weight="700" fill="#ffffff" text-anchor="middle">${initial}</text></svg>`
+  return storeImage(Buffer.from(svg),owner)
 }
 function clean() {
   transaction(()=>{
