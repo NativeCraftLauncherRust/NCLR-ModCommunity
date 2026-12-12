@@ -1,6 +1,6 @@
 import { Link,useLocation,useSearchParams } from 'react-router-dom'
 import type { FormEvent,ReactNode } from 'react'
-import { EllipsisVertical } from 'lucide-react'
+import { EllipsisVertical,Search } from 'lucide-react'
 import { api,bytes,type Category,type Paged,type Version } from './api'
 import { useApp } from './context'
 import { DateText,Empty,Head,Pagination,Pending,Rich,SubmitState,useAction,useData } from './ui'
@@ -71,9 +71,17 @@ function OverviewPage({canAdmin}:{canAdmin:boolean}) {
 }
 function Reviews() {
   const {t}=useApp(),[query,setQuery]=useSearchParams(),status=query.get('status')??'pending',request=useData<Paged<Review>>('/admin/reviews?'+query.toString())
-  return <><div className="inline-form"><label>{t('审核状态','Review status')}<select value={status} onChange={e=>setQuery({status:e.currentTarget.value})}>
+  const q=query.get('q')??''
+  const change=(name:string,value:string)=>{const next=new URLSearchParams(query);if(value)next.set(name,value);else next.delete(name);next.delete('page');setQuery(next)}
+  return <><div className="admin-search"><label className="admin-search-input"><Search size={17} aria-hidden/>
+    <input key={q} type="search" defaultValue={q} aria-label={t('搜索项目、版本或投稿者','Search project, version or submitter')}
+      placeholder={t('项目、版本、模组 ID 或用户名','Project, version, mod ID or username')}
+      onBlur={e=>{if(e.currentTarget.value.trim()!==q)change('q',e.currentTarget.value.trim())}}
+      onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();change('q',e.currentTarget.value.trim())}}}/></label>
+    <select aria-label={t('审核状态','Review status')} value={status} onChange={e=>change('status',e.currentTarget.value)}>
     {['pending','published','changes','rejected','revoked','archived'].map(key=><option key={key} value={key}>{({pending:t('待审核','Pending'),published:t('已发布','Published'),
-      changes:t('需补充','Changes requested'),rejected:t('已拒绝','Rejected'),revoked:t('已撤销','Revoked'),archived:t('已归档','Archived')} as Record<string,string>)[key]}</option>)}</select></label></div>
+      changes:t('需补充','Changes requested'),rejected:t('已拒绝','Rejected'),revoked:t('已撤销','Revoked'),archived:t('已归档','Archived')} as Record<string,string>)[key]}</option>)}</select>
+    {q&&<button type="button" onClick={()=>change('q','')}>{t('清除搜索','Clear search')}</button>}</div>
     <Pending {...request}>{request.data&&<>{request.data.items.length?<div className="stack">{request.data.items.map(x=><article className="panel review-row" key={x.id}>
       <div className="section-heading"><h2>{x.projectName} <code>{x.version}</code></h2><Status value={x.status}/></div>
       <div className="metadata"><code>{x.internalId}</code><Link to={'/user/'+x.username}>@{x.username}</Link><span>{t('投稿者','Submitter')} @{x.submitter}</span>
@@ -97,6 +105,37 @@ function Taxonomy() {
     }}><label>{t('类型','Type')}<select name="kind"><option value="categories">{t('分类','Category')}</option><option value="tags">{t('标签','Tag')}</option></select></label>
       <label>ID<input name="id" required/></label><label>{t('英文名称','English name')}<input name="name" required maxLength={80}/></label>
       <label>{t('中文名称','Chinese name')}<input name="nameZh" maxLength={80}/></label></ConfirmForm></div></section>
+}
+type StatusOption={values:[string,string,string][];all:[string,string]}
+const allStatuses:[string,string]=['全部状态','All statuses']
+const statusOptions:Record<string,StatusOption>={users:{values:[['active','启用中','Active'],['disabled','已停用','Disabled']],all:['全部账户','All accounts']},
+  projects:{values:[['published','已发布','Published'],['unlisted','未公开','Unlisted'],['archived','已归档','Archived'],['revoked','已撤销','Revoked']],all:allStatuses},
+  versions:{values:[['pending','待审核','Pending'],['published','已发布','Published'],['changes','需补充','Changes'],['rejected','已拒绝','Rejected'],['revoked','已撤销','Revoked'],['archived','已归档','Archived']],all:allStatuses},
+  reports:{values:[['open','待处理','Open'],['resolved','已处理','Resolved'],['dismissed','已驳回','Dismissed']],all:allStatuses},
+  comments:{values:[['visible','公开','Visible'],['hidden','已隐藏','Hidden']],all:allStatuses},
+  posts:{values:[['visible','公开','Visible'],['hidden','已隐藏','Hidden']],all:allStatuses},
+  jobs:{values:[['queued','排队中','Queued'],['running','执行中','Running'],['done','已完成','Done'],['failed','失败','Failed']],all:allStatuses},
+  announcements:{values:[['active','已启用','Active'],['inactive','未启用','Inactive']],all:allStatuses},
+  collections:{values:[['active','公开','Public'],['inactive','私有','Private']],all:allStatuses}}
+const searchHints:Record<string,[string,string]>={users:['搜索用户名或显示名称','Search username or display name'],
+  projects:['搜索项目名称、slug 或模组 ID','Search project name, slug or mod ID'],versions:['搜索项目、slug 或版本号','Search project, slug or version'],
+  reports:['搜索对象、原因或举报人','Search target, reason or reporter'],comments:['搜索内容或作者','Search content or author'],
+  posts:['搜索内容或作者','Search content or author'],jobs:['搜索类型、对象或错误','Search kind, target or error'],
+  audit:['搜索操作、操作人或记录','Search action, actor or record'],announcements:['搜索标题或内容','Search title or message'],
+  storage:['搜索 SHA-256','Search SHA-256'],collections:['搜索合集名称或创建者','Search collection name or creator']}
+function AdminSearch({section}:{section:string}) {
+  const {t}=useApp(),[query,setQuery]=useSearchParams(),q=query.get('q')??'',status=query.get('status')??''
+  const options=statusOptions[section]
+  const change=(name:string,value:string)=>{const next=new URLSearchParams(query);if(value)next.set(name,value);else next.delete(name);next.delete('page');setQuery(next)}
+  const hint=searchHints[section]??['搜索','Search']
+  return <div className="admin-search"><label className="admin-search-input"><Search size={17} aria-hidden/>
+    <input key={q} type="search" defaultValue={q} placeholder={t(...hint)} aria-label={t(...hint)}
+      onBlur={e=>{if(e.currentTarget.value.trim()!==q)change('q',e.currentTarget.value.trim())}}
+      onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();change('q',e.currentTarget.value.trim())}}}/></label>
+    {options&&<select aria-label={t('状态筛选','Filter by status')} value={status} onChange={e=>change('status',e.currentTarget.value)}>
+      <option value="">{t(...options.all)}</option>
+      {options.values.map(([value,zh,en])=><option key={value} value={value}>{t(zh,en)}</option>)}</select>}
+    {(q||status)&&<button type="button" onClick={()=>setQuery({})}>{t('清除','Clear')}</button>}</div>
 }
 function DataPage({section,superadmin}:{section:string;superadmin:boolean}) {
   const {t}=useApp(),[query]=useSearchParams(),request=useData<Paged<RecordRow>>('/admin/'+section+'?'+query.toString())
@@ -125,6 +164,7 @@ function DataPage({section,superadmin}:{section:string;superadmin:boolean}) {
     if(section==='announcements')return <Announcement item={x} reload={request.reload}/>
   }
   return <>
+    <AdminSearch section={section}/>
     {section==='jobs'&&<details className="panel section-action"><summary>{t('创建任务','Queue a job')}</summary><ConfirmForm onSubmit={async f=>{
       await api('/admin/jobs',{method:'POST',data:{kind:f.get('kind'),confirm:true}});request.reload()
     }}><label>{t('任务','Job')}<select name="kind"><option value="integrity">{t('文件一致性检查','Storage integrity')}</option>

@@ -74,6 +74,42 @@ test('administrators publish their own mods while other creators still wait for 
   } finally {rmSync(root,{force:true,recursive:true})}
 })
 
+test('administrators can search and filter every admin list without losing other rows',()=>{
+  const root=mkdtempSync(join(tmpdir(),'nclr-admin-search-'))
+  const env={...process.env,NODE_ENV:'test',DATA_DIR:root,PUBLIC_ORIGIN:'http://localhost:8080',ENABLE_REGISTRATION:'1',
+    TURNSTILE_SITE_KEY:'',TURNSTILE_SECRET:'',REGISTRY_VALIDATOR:'/nonexistent-validator'}
+  const input=`
+    import {randomBytes} from 'node:crypto';
+    const {default:app}=await import(${JSON.stringify(resolve('server/app.ts'))});
+    const {one,run}=await import(${JSON.stringify(resolve('server/database/index.ts'))});
+    const base='http://localhost:8080';
+    const password=randomBytes(24).toString('base64url');
+    const registration=await app.request(base+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'list-admin',password})});
+    const cookie=registration.headers.get('set-cookie').split(';')[0],adminId=one("SELECT id FROM users WHERE username='list-admin'").id;
+    run("INSERT INTO roles VALUES(?,'admin')",adminId);
+    const rows=[['farmer-delight','Farmer Delight','published'],['mvs-tools','MVS Tools','archived'],['shader-pack','Shader Pack','published']];
+    for (const [slug,name,status] of rows)
+      run("INSERT INTO projects(id,slug,internal_id,owner_id,name,summary,description,category,tags,license,status,published_at,created_at,updated_at) VALUES(?,?,?,?,?,'','','utility','[]','MIT',?,datetime(),datetime(),datetime())",
+        crypto.randomUUID(),slug,slug,adminId,name,status);
+    const get=async path=>{const r=await app.request(base+'/api/v1'+path,{headers:{cookie}});return {status:r.status,items:(await r.json()).items?.map(x=>x.slug??x.username??x.action)}};
+    const outcome={search:await get('/admin/projects?q=FARMER'),filter:await get('/admin/projects?status=archived'),
+      combined:await get('/admin/projects?q=mvs&status=archived'),none:await get('/admin/projects?q=missing'),
+      users:await get('/admin/users?q=LIST'),all:await get('/admin/projects')};
+    console.log(JSON.stringify(outcome));
+  `
+  try {
+    const result=spawnSync(process.execPath,['--input-type=module','-e',input],{env,encoding:'utf8'})
+    expect(result.status,result.stderr).toBe(0)
+    const outcome=JSON.parse(result.stdout.trim().split('\n').at(-1)!)
+    expect(outcome.search).toEqual({status:200,items:['farmer-delight']})
+    expect(outcome.filter).toEqual({status:200,items:['mvs-tools']})
+    expect(outcome.combined).toEqual({status:200,items:['mvs-tools']})
+    expect(outcome.none).toEqual({status:200,items:[]})
+    expect(outcome.users).toEqual({status:200,items:['list-admin']})
+    expect(outcome.all.items.sort()).toEqual(['farmer-delight','mvs-tools','shader-pack'])
+  } finally {rmSync(root,{force:true,recursive:true})}
+})
+
 test('production requires HTTPS and defaults operator-controlled features to closed',()=>{
   const root=mkdtempSync(join(tmpdir(),'nclr-production-config-'))
   const env={...process.env,NODE_ENV:'production',DATA_DIR:root,PUBLIC_ORIGIN:'https://nclauncher.top'}

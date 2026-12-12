@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { SQLInputValue } from 'node:sqlite'
 import { all,audit,enqueue,feature,id,now,one,putSetting,reindex,run,transaction,type Row } from '../database/index.ts'
 import { defaults,config } from '../config.ts'
 import { body,fail,found,page,paged,requireRole,router } from '../http.ts'
@@ -24,23 +25,50 @@ admin.get('/:section{users|projects|versions|reports|comments|posts|jobs|audit|a
   const section=c.req.param('section')
   requireRole(c,['reports','comments','posts'].includes(section)?'reviewer':'admin')
   const p=page(c)
+  const q=(c.req.query('q') ?? '').trim().slice(0,120)
+  const status=c.req.query('status')?.trim() ?? ''
+  const where:string[]=[],args:SQLInputValue[]=[]
+  const like=(columns:string[],table='') => {
+    if (!q) return
+    where.push('(' + columns.map(x=>`instr(lower(${table}${x}),lower(?))>0`).join(' OR ') + ')')
+    for (const _ of columns) args.push(q)
+  }
+  const eq=(column:string,value=status) => { if (value) { where.push(column+'=?'); args.push(value) } }
+  const yes=(column:string) => { if(status) where.push(column+'='+(status==='active'?'1':'0')) }
   const queries:Record<string,string>={
     users:`SELECT u.id,u.username,u.display_name AS displayName,u.disabled,u.deletion_requested AS deletionRequested,
       (SELECT group_concat(role) FROM roles WHERE user_id=u.id) roles,u.created_at AS createdAt FROM users u ORDER BY u.created_at DESC,u.id`,
-    projects:'SELECT id,slug,name,status,featured,published_at AS publishedAt,updated_at AS updatedAt FROM projects ORDER BY updated_at DESC,id',
+    projects:'SELECT id,slug,name,status,featured,published_at AS publishedAt,updated_at AS updatedAt FROM projects p ORDER BY updated_at DESC,id',
     versions:`SELECT v.id,p.slug,v.version,v.status,v.published_at AS publishedAt FROM versions v JOIN projects p ON p.id=v.project_id
       ORDER BY v.created_at DESC,v.id`,
     reports:'SELECT r.id,r.kind,r.target,r.reason,r.status,r.resolution,u.username,r.created_at AS createdAt FROM reports r JOIN users u ON u.id=r.author ORDER BY r.created_at DESC,r.id',
     collections:'SELECT c.id,c.name AS title,c.public AS active,c.featured,u.username FROM collections c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC,c.id',
     comments:'SELECT m.id,m.body,m.status,m.project_id AS projectId,m.post_id AS postId,u.username,m.created_at AS createdAt FROM comments m JOIN users u ON u.id=m.author ORDER BY m.created_at DESC,m.id',
     posts:'SELECT f.id,f.kind,f.body,f.status,u.username,f.created_at AS createdAt FROM posts f LEFT JOIN users u ON u.id=f.user_id ORDER BY f.created_at DESC,f.id',
-    jobs:'SELECT id,kind,target,state,attempts,available,error FROM jobs ORDER BY available DESC,id',
-    audit:'SELECT id,actor,action,target,data,created_at AS createdAt FROM audit ORDER BY id DESC',
-    announcements:'SELECT id,title,body,active,created_at AS createdAt FROM announcements ORDER BY created_at DESC,id',
+    jobs:'SELECT j.id,j.kind,j.target,j.state,j.attempts,j.available,j.error FROM jobs j ORDER BY j.available DESC,j.id',
+    audit:'SELECT a.id,a.actor,a.action,a.target,a.data,a.created_at AS createdAt FROM audit a ORDER BY a.id DESC',
+    announcements:'SELECT n.id,n.title,n.body,n.active,n.created_at AS createdAt FROM announcements n ORDER BY n.created_at DESC,n.id',
     storage:`SELECT o.hash,o.size,o.created_at AS createdAt,(SELECT count(*) FROM versions v WHERE v.object_hash=o.hash) referencesCount
       FROM objects o ORDER BY o.created_at DESC,o.hash`,
   }
-  return c.json(paged(all(queries[section]+' LIMIT ? OFFSET ?',p.limit+1,p.offset),p))
+  const filters:Record<string,()=>void>={
+    users:()=>{like(['username','display_name'],'u.');if(status==='disabled')where.push('u.disabled=1');else if(status==='active')where.push('u.disabled=0')},
+    projects:()=>{like(['slug','name','internal_id'],'p.');eq('p.status')},
+    versions:()=>{like(['slug','name'],'p.');like(['version'],'v.');eq('v.status')},
+    reports:()=>{like(['target','reason'],'r.');like(['username'],'u.');eq('r.status')},
+    comments:()=>{like(['body'],'m.');like(['username'],'u.');eq('m.status')},
+    posts:()=>{like(['body'],'f.');like(['username'],'u.');eq('f.status')},
+    jobs:()=>{like(['id','kind','target','error'],'j.');eq('j.state')},
+    audit:()=>{like(['action','actor','target','data'],'a.');eq('a.action')},
+    announcements:()=>{like(['title','body'],'n.');yes('n.active')},
+    storage:()=>{like(['hash'],'o.')},
+    collections:()=>{like(['name'],'c.');like(['username'],'u.');yes('c.public')},
+  }
+  filters[section]()
+  // Insert the filters before each statement's own ORDER BY so table aliases stay usable.
+  const [select,order]=queries[section].split(/ ORDER BY /i)
+  const sql=select+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY '+order+' LIMIT ? OFFSET ?'
+  return c.json(paged(all(sql,...args,p.limit+1,p.offset),p))
 })
 admin.patch('/features',async c=>{
   const s=requireRole(c,'admin')

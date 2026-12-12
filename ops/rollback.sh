@@ -10,7 +10,7 @@ next="$root/.rollback-$revision"
 switch_release() { ln -s "$1" "$next"; mv -Tf "$next" "$root/current"; }
 systemctl stop nclr-community-worker.service
 switch_release "$root/releases/$revision"
-if ! systemctl restart nclr-community.service || ! curl --fail --silent --retry 8 --retry-connrefused --max-time 2     "http://127.0.0.1:${NCLR_PORT:-8080}/healthz" >/dev/null || ! systemctl start nclr-community-worker.service; then
+if ! systemctl restart nclr-community.service || ! curl --fail --silent --retry 8 --retry-connrefused --max-time 2     "http://127.0.0.1:${NCLR_PORT:-18081}/healthz" >/dev/null || ! systemctl start nclr-community-worker.service; then
   switch_release "$old"
   systemctl restart nclr-community.service nclr-community-worker.service
   exit 1

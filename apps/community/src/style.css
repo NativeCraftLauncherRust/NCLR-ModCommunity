@@ -760,6 +760,14 @@ summary::-webkit-details-marker{display:none}
 .admin-record-title>strong{min-width:0}
 .admin-record-main .state{display:inline-flex}
 .admin-record-list+.pagination{margin-top:10px}
+.admin-search{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.admin-search-input{display:flex;align-items:center;gap:9px;flex:1 1 280px;min-width:0;padding:2px 3px 2px 12px;border-radius:var(--radius-control);background:var(--tone-2);color:var(--icon)}
+.admin-search-input:focus-within{background:var(--surface);box-shadow:var(--focus-halo);color:var(--accent)}
+.admin-search-input input:not([type=checkbox]){flex:1;min-width:0;border:0;background:transparent;min-height:38px;padding:4px 6px;color:var(--ink)}
+.admin-search-input input:focus-visible{outline:0}
+.admin-search>select{flex:0 1 auto;width:auto;min-height:40px}
+.admin-search>button{flex:0 0 auto}
+.admin-search>svg{flex:0 0 auto;color:var(--icon)}
 @media (max-width:680px){
   .admin-overview{grid-template-columns:1fr}
   .admin-tabs{overflow:auto;flex-wrap:nowrap;scrollbar-width:thin;padding-bottom:4px}

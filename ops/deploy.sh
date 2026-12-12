@@ -20,7 +20,8 @@ chmod 0755 "$tmp"
 mv -T "$tmp" "$candidate"
 
 # Preflight runs the release against an isolated empty database.
-runuser -u nclr -- env NODE_ENV=test DATA_DIR="$root/data/.preflight-$release"   WEBSITE_DIST="$candidate/website" /usr/local/bin/node "$candidate/community/scripts/v2/preflight.ts"
+node=${NCLR_NODE:-/opt/nclr/runtime/node-v24.19.0-linux-x64/bin/node}
+runuser -u nclr -- env NODE_ENV=test DATA_DIR="$root/data/.preflight-$release"   WEBSITE_DIST="$candidate/website" "$node" "$candidate/community/scripts/v2/preflight.ts"
 nginx -t
 
 switch_release() {
@@ -31,7 +32,7 @@ switch_release() {
 }
 systemctl stop nclr-community-worker.service
 switch_release "$candidate"
-if systemctl restart nclr-community.service && curl --fail --silent --retry 8 --retry-connrefused --max-time 2     "http://127.0.0.1:${NCLR_PORT:-8080}/healthz" >/dev/null && systemctl start nclr-community-worker.service; then
+if systemctl restart nclr-community.service && curl --fail --silent --retry 8 --retry-connrefused --max-time 2     "http://127.0.0.1:${NCLR_PORT:-18081}/healthz" >/dev/null && systemctl start nclr-community-worker.service; then
   printf '%s\n' "$release"
 else
   if [[ -n "$old" ]]; then

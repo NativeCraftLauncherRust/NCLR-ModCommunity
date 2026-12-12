@@ -385,9 +385,13 @@ export const moderation = router()
 moderation.get('/reviews',c=>{
   requireRole(c,'reviewer')
   const p=page(c), state=c.req.query('status') ?? 'pending'
+  const q=(c.req.query('q') ?? '').trim().slice(0,120)
+  const match=q?` AND (instr(lower(p.slug),lower(?))>0 OR instr(lower(p.name),lower(?))>0 OR instr(lower(v.version),lower(?))>0
+    OR instr(lower(p.internal_id),lower(?))>0 OR instr(lower(s.username),lower(?))>0)`:'',
+    args=q?[q,q,q,q,q]:[]
   const rows=all<Version & {slug:string;project_name:string;username:string;submitter_name:string;internal_id:string}>(`SELECT v.*,p.slug,p.name project_name,p.internal_id,u.username,s.username submitter_name
     FROM versions v JOIN projects p ON p.id=v.project_id JOIN users u ON u.id=p.owner_id JOIN users s ON s.id=v.submitter
-    WHERE v.status=? ORDER BY v.created_at,v.id LIMIT ? OFFSET ?`,state,p.limit+1,p.offset)
+    WHERE v.status=?${match} ORDER BY v.created_at,v.id LIMIT ? OFFSET ?`,state,...args,p.limit+1,p.offset)
   return c.json(paged(rows.map(v=>({ ...versionView(v,true),slug:v.slug,projectName:v.project_name,internalId:v.internal_id,username:v.username,submitter:v.submitter_name })),p))
 })
 moderation.post('/reviews/:id',async c=>{
