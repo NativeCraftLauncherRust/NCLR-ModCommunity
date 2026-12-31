@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { config,maxPackageBytes,root } from '../config.ts'
-import { all,audit,enqueue,one,run,notify,seconds,transaction,putSetting,json,now } from '../database/index.ts'
+import { all,audit,enqueue,one,run,notify,seconds,transaction,putSetting,json,now,parse } from '../database/index.ts'
 import { fileDigest,remove,storage } from '../storage/local.ts'
 import { storeImage } from '../storage/media.ts'
 import { type Manifest, type Upload } from '../storage/uploads.ts'
 import { ingestTransfers } from '../projects/log-import.ts'
+import { syncProjectIcon } from '../projects/icons.ts'
 import { snapshot } from '../registry/index.ts'
+import { sendTemplatedMail } from '../mail.ts'
 
 const execute=promisify(execFile)
 type Job={id:string;kind:string;target:string;attempts:number}
@@ -29,10 +31,11 @@ async function scan(key:string) {
       }
       return
     }
-    let image:string|null=null
-    if (existsSync(icon)) image=await storeImage(readFileSync(icon),u.user_id).catch(()=>null)
+    let embedded:string|null=null
+    if (existsSync(icon)) embedded=await storeImage(readFileSync(icon),u.user_id).catch(()=>null)
+    let image=embedded
     if (!image) image=await fallbackIcon(result.metadata.internalId,u.user_id).catch(()=>null)
-    run("UPDATE uploads SET status='ready',metadata=?,icon=? WHERE id=? AND status='received'",json(result.metadata),image,key)
+    run("UPDATE uploads SET status='ready',metadata=?,icon=?,embedded_icon=? WHERE id=? AND status='received'",json(result.metadata),image,embedded,key)
   } finally { remove(icon) }
 }
 async function fallbackIcon(name:string,owner:string) {
@@ -94,7 +97,10 @@ async function integrity() {
           run('INSERT INTO revocations VALUES(?,?,?,?) ON CONFLICT DO NOTHING',v.project_id,v.version,'Storage integrity check failed.',now())
           audit(null,'version.integrity_revoked',v.id)
         }
-        if (versions.length) enqueue('registry','snapshot')
+        if (versions.length) {
+          for (const project of new Set(versions.map(v=>v.project_id))) syncProjectIcon(project)
+          enqueue('registry','snapshot')
+        }
       })
     }
   }
@@ -114,6 +120,39 @@ function announce(key:string) {
     } else putSetting(cursorKey,'sent')
   })
 }
+type Outbox={id:string;event:'notification'|'review';recipient:string;user_id:string|null;data:string;status:string}
+async function deliverEmail(key:string) {
+  const mail=one<Outbox>('SELECT id,event,recipient,user_id,data,status FROM email_outbox WHERE id=?',key)
+  if (!mail || ['sent','skipped'].includes(mail.status)) return
+  const payload=parse<Record<string,unknown>>(mail.data)
+  if (mail.user_id) {
+    const user=one<{email:string|null;email_verified:number;disabled:number;display_name:string;username:string;preferences:string}>(
+      'SELECT email,email_verified,disabled,display_name,username,preferences FROM users WHERE id=?',mail.user_id)
+    if (!user || user.disabled || user.email_verified!==1 || !user.email || user.email.toLowerCase()!==mail.recipient.toLowerCase()) {
+      run("UPDATE email_outbox SET status='skipped',attempts=attempts+1,last_error='recipient_unavailable',sent_at=NULL WHERE id=?",key)
+      return
+    }
+    payload.recipientName=user.display_name || user.username
+    if (mail.event==='notification' && parse<Record<string,boolean>>(user.preferences)[String(payload.kind)]===false) {
+      run("UPDATE email_outbox SET status='skipped',attempts=attempts+1,last_error='preference_disabled',sent_at=NULL WHERE id=?",key)
+      return
+    }
+  }
+  const notificationData=mail.event==='notification' && payload.data && typeof payload.data==='object' ? payload.data as Record<string,unknown> : undefined
+  const slug=String((notificationData?.project ?? payload.project) ?? '')
+  if (slug) {
+    const project=one<{name:string}>('SELECT name FROM projects WHERE slug=?',slug)
+    if (project) payload.projectName=project.name
+    else if (!payload.projectName) payload.projectName=slug
+  }
+  try {
+    await sendTemplatedMail(mail.recipient,mail.event,payload)
+  } catch (error) {
+    run("UPDATE email_outbox SET status='failed',attempts=attempts+1,last_error=? WHERE id=?",String((error as Error)?.message ?? 'smtp_delivery_failed').slice(0,700),key)
+    throw error
+  }
+  run("UPDATE email_outbox SET status='sent',attempts=attempts+1,last_error=NULL,sent_at=? WHERE id=?",now(),key)
+}
 export async function jobOnce() {
   const job=transaction(()=>{
     const current=one<Job>(`SELECT id,kind,target,attempts FROM jobs
@@ -128,6 +167,7 @@ export async function jobOnce() {
       case 'registry': snapshot();break
       case 'integrity': await integrity();break
       case 'announcement': announce(job.target);break
+      case 'email': await deliverEmail(job.target);break
       default: throw new Error('job_kind')
     }
     run("UPDATE jobs SET state='done',lease=NULL,error=NULL,available=? WHERE id=?",seconds(),job.id)

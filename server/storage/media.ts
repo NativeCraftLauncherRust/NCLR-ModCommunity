@@ -2,7 +2,7 @@ import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import sharp from 'sharp'
 import { config } from '../config.ts'
 import { one, run, transaction } from '../database/index.ts'
-import { digest, fail, requireSession, router, secret, throttle, type C } from '../http.ts'
+import { digest, fail, permits, requireSession, router, secret, throttle, type C } from '../http.ts'
 import { fileResponse } from './transfer.ts'
 import { hashPattern, remove, storage, syncPath } from './local.ts'
 
@@ -64,6 +64,12 @@ export async function storeImage(input: Buffer, owner: string, rules: ImageRules
     return hash
   } finally { active-- }
 }
+export async function imageInfo(hash: string) {
+  try {
+    const info = await sharp(storage.image(hash)).metadata()
+    return { width: info.width ?? 0, height: info.height ?? 0 }
+  } catch { return null }
+}
 export const mediaApi = router()
 async function receiveImage(c: C, rules: ImageRules) {
   const { user_id } = requireSession(c)
@@ -93,10 +99,12 @@ mediaFiles.get('/:file{[a-f0-9]{64}\\.webp}', c => {
   const hash = name.endsWith('.webp') ? name.slice(0,-5) : ''
   if (!hashPattern.test(hash)) fail(404,'not_found','Image not found.')
   const publicMedia = one(`SELECT 1 FROM users WHERE avatar=? AND private=0 AND disabled=0 UNION ALL
+    SELECT 1 FROM users WHERE profile_background=? AND private=0 AND disabled=0 UNION ALL
     SELECT 1 FROM projects p WHERE p.status IN ('published','unlisted') AND (p.icon=? OR EXISTS(SELECT 1 FROM json_each(p.screenshots) WHERE value=?)) UNION ALL
-    SELECT 1 FROM collections c JOIN users u ON u.id=c.user_id WHERE c.cover=? AND c.public=1 AND u.private=0 AND u.disabled=0 LIMIT 1`,hash,hash,hash,hash)
+    SELECT 1 FROM collections c JOIN users u ON u.id=c.user_id WHERE c.cover=? AND c.public=1 AND u.private=0 AND u.disabled=0 LIMIT 1`,hash,hash,hash,hash,hash)
   const owner = c.get('session')?.user_id
-  if (!publicMedia && (!owner || !one('SELECT 1 FROM media_owners WHERE hash=? AND user_id=?',hash,owner)))
+  const reviewer = permits(c.get('session'),'reviewer')
+  if (!publicMedia && !reviewer && (!owner || !one('SELECT 1 FROM media_owners WHERE hash=? AND user_id=?',hash,owner)))
     fail(404,'not_found','Image not found.')
   return fileResponse(c,storage.image(hash),{ type:'image/webp',etag:hash,cache:'private, max-age=0, must-revalidate' })
 })

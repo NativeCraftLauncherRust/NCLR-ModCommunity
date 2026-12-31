@@ -44,10 +44,35 @@ export function feature(key: Feature) {
 export const putSetting = (key: string, value: string) => run('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value)
 export const audit = (actor: string | null, action: string, target: string, data: unknown = {}) =>
   run('INSERT INTO audit(actor,action,target,data,created_at) VALUES(?,?,?,?,?)', actor, action, target, json(data), now())
+export function queueEmail(event: 'notification' | 'review', recipient: string, user: string, data: unknown) {
+  const mail = id()
+  run('INSERT INTO email_outbox(id,event,recipient,user_id,data,created_at) VALUES(?,?,?,?,?,?)',
+    mail, event, recipient.toLowerCase(), user, json(data), now())
+  enqueue('email', mail)
+  return mail
+}
 export function notify(user: string, kind: string, data: unknown) {
-  const setting = one<{ preferences: string }>('SELECT preferences FROM users WHERE id=? AND disabled=0', user)
-  if (setting && parse<Record<string,boolean>>(setting.preferences)[kind] !== false)
-    run('INSERT INTO notifications VALUES(?,?,?,?,NULL,?)', id(), user, kind, json(data), now())
+  const setting = one<{ preferences: string; email: string | null; email_verified: number }>(
+    'SELECT preferences,email,email_verified FROM users WHERE id=? AND disabled=0', user)
+  if (setting && parse<Record<string,boolean>>(setting.preferences)[kind] !== false) {
+    const notification = id(), createdAt = now()
+    run('INSERT INTO notifications VALUES(?,?,?,?,NULL,?)', notification, user, kind, json(data), createdAt)
+    if (setting.email && setting.email_verified === 1)
+      queueEmail('notification', setting.email, user, { notificationId: notification, kind, data, createdAt })
+  }
+}
+export function notifyReviewers(submitter: string, data: { project: string; projectName: string; version: string; newProject: boolean }) {
+  const recipients = all<{ id: string; email: string }>(`SELECT DISTINCT u.id,u.email FROM users u JOIN roles r ON r.user_id=u.id
+    WHERE u.disabled=0 AND u.email IS NOT NULL AND u.email_verified=1 AND u.id<>?
+      AND r.role IN ('reviewer','admin','superadmin') ORDER BY u.id`, submitter)
+  const username = one<{ username: string }>('SELECT username FROM users WHERE id=?', submitter)?.username ?? ''
+  const sentTo = new Set<string>()
+  for (const user of recipients) {
+    const address = user.email.toLowerCase()
+    if (sentTo.has(address)) continue
+    sentTo.add(address)
+    queueEmail('review', user.email, user.id, { ...data, submitter: username, submittedAt: now() })
+  }
 }
 export function enqueue(kind: string, target: string) {
   run('INSERT INTO jobs(id,kind,target,available) VALUES(?,?,?,?)', id(), kind, target, seconds())

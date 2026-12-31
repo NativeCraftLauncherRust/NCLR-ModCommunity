@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { createHash, randomInt } from 'node:crypto'
 import { z } from 'zod'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { config } from '../config.ts'
-import { all, audit, id, json, now, one, parse, run, seconds, transaction, reindex } from '../database/index.ts'
+import { all, audit, id, json, now, one, parse, run, seconds, transaction, reindex, notify } from '../database/index.ts'
 import { body, digest, enabled, fail, requireSession, router, secret, throttle, type C, type Permission, type Session } from '../http.ts'
 import { checkPassword, hashPassword } from './password.ts'
+import { sendTemplatedMail } from '../mail.ts'
 
 export const username = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{2,31}$/)
 export const password = z.string().min(8).max(256)
@@ -49,8 +49,10 @@ function startSession(c: C, user: string, kind: 'app' | 'web', device: string) {
   return { accessToken: access, refreshToken: refresh, expiresIn: duration, user: profile(user), sessionId }
 }
 export function profile(user: string) {
-  const account = one('SELECT id,username,display_name AS displayName,bio,avatar,private,email,email_verified AS emailVerified,password IS NOT NULL AS passwordConfigured,preferences,created_at AS createdAt FROM users WHERE id=?', user)
-  return account && { ...account, preferences: parse(account.preferences), roles: roles(user),
+  const account = one('SELECT id,username,display_name AS displayName,bio,avatar,profile_background AS background,private,email,email_verified AS emailVerified,password IS NOT NULL AS passwordConfigured,preferences,created_at AS createdAt FROM users WHERE id=?', user)
+  if (!account) return account
+  const pending=all<{kind:string;hash:string}>("SELECT kind,hash FROM profile_image_submissions WHERE user_id=? AND status='pending'",user)
+  return { ...account, pendingAvatar:pending.find(x=>x.kind==='avatar')?.hash??null, pendingBackground:pending.find(x=>x.kind==='background')?.hash??null, preferences: parse(account.preferences), roles: roles(user),
     githubBound: !!one("SELECT 1 FROM identities WHERE user_id=? AND provider='github'", user) }
 }
 export function recovery(user: string) {
@@ -76,17 +78,21 @@ auth.get('/session', c => {
 })
 auth.post('/register', async c => {
   enabled('registration')
+  if (!config.mailer) fail(503,'email_unavailable','Email delivery is required to register.')
   throttle('register', c.get('ip'), 12, 3600)
-  const value = await body(c, z.object({ username, password, captcha: z.string().max(2048).optional() }))
+  const value = await body(c, z.object({ username, password, email:z.email().max(254), captcha: z.string().max(2048).optional() }))
   await captcha(value.captcha)
+  const email = value.email.toLowerCase()
+  if (one('SELECT 1 FROM users WHERE email=?',email)) fail(409,'email_taken','This email is unavailable.')
   const hash = await hashPassword(value.password)
   const user = id()
   const result = transaction(() => {
-    if (!run('INSERT INTO users(id,username,display_name,password) VALUES(?,?,?,?) ON CONFLICT(username) DO NOTHING', user,value.username,value.username,hash))
+    if (one('SELECT 1 FROM users WHERE email=?',email)) fail(409,'email_taken','This email is unavailable.')
+    if (!run('INSERT INTO users(id,username,display_name,password,email,email_verified) VALUES(?,?,?,?,?,0) ON CONFLICT(username) DO NOTHING', user,value.username,value.username,hash,email))
       fail(409, 'username_taken', 'This username is unavailable.')
     return { ...startSession(c,user,'web','Browser'), recoveryCodes: recovery(user) }
   })
-  return c.json(result, 201)
+  return c.json({ ...result, email, emailVerificationPending:true, emailVerificationSent:await deliverEmailCode(user,email,value.username) },201)
 })
 auth.post('/login', async c => {
   throttle('login-ip',c.get('ip'),60,600)
@@ -176,39 +182,47 @@ auth.post('/recovery-codes', async c => {
   if (!await checkPassword(input.password,user?.password)) fail(401,'invalid_credentials','Current password is invalid.')
   return c.json({ recoveryCodes: transaction(() => recovery(s.user_id)) })
 })
+async function deliverEmailCode(user:string,email:string,displayName:string) {
+  const code = String(randomInt(0,1_000_000)).padStart(6,'0')
+  const hash = digest(code)
+  transaction(() => {
+    for (const old of all<{hash:string;data:string}>("SELECT hash,data FROM auth_challenges WHERE kind='email'")) {
+      try { if (parse<{user:string}>(old.data).user === user) run('DELETE FROM auth_challenges WHERE hash=?',old.hash) } catch {}
+    }
+    run('INSERT INTO auth_challenges VALUES(?,?,?,?)', hash,'email',json({ email,user }),seconds()+600)
+  })
+  try {
+    await sendTemplatedMail(email,'verification',{ code,expiresMinutes:10,displayName })
+    return true
+  } catch (error) {
+    run('DELETE FROM auth_challenges WHERE hash=?',hash)
+    console.error(JSON.stringify({event:'email_delivery_failed',user,error:String((error as Error)?.message??error).slice(-600)}))
+    return false
+  }
+}
 auth.post('/email', async c => {
   const s = requireSession(c)
-  const mailer = config.mailer
-  if (!mailer) fail(503,'email_unavailable','Email delivery is not configured. Use a recovery code for account recovery.')
+  if (!config.mailer) fail(503,'email_unavailable','Email delivery is not configured. Use a recovery code for account recovery.')
   const input = await body(c,z.object({ email:z.email().max(254) }))
   throttle('verify-email',s.user_id,4,3600)
   const email = input.email.toLowerCase()
-  const code = secret()
-  const hash = digest(code)
-  run('INSERT INTO auth_challenges VALUES(?,?,?,?)', hash,'email',json({ email,user:s.user_id }),seconds()+1800)
-  try {
-    await new Promise<void>((resolve,reject) => {
-      const child = execFile(mailer.command,['-t','-oi'],{ timeout:9000, env:{ PATH:process.env.PATH, HOME:process.env.HOME } },
-        error => error ? reject(error) : resolve())
-      child.stdin?.on('error',reject)
-      child.stdin?.end('From: '+mailer.from+'\r\nTo: '+email+'\r\nSubject: NCLR Mods email verification\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nVerification code (expires in 30 minutes):\r\n'+code+'\r\n')
-    })
-  } catch {
-    run('DELETE FROM auth_challenges WHERE hash=?',hash)
-    fail(503,'email_delivery_failed','Email delivery failed.')
-  }
+  if (one('SELECT 1 FROM users WHERE email=? AND id<>?',email,s.user_id)) fail(409,'email_taken','This email is unavailable.')
+  if (!await deliverEmailCode(s.user_id,email,profile(s.user_id)?.displayName ?? '')) fail(503,'email_delivery_failed','Email delivery failed.')
   return c.json({ accepted: true },202)
 })
 auth.post('/email/verify', async c => {
   const s = requireSession(c)
-  const { code } = await body(c,z.object({ code:token }))
+  const { code } = await body(c,z.object({ code:z.string().regex(/^\d{6}$/) }))
+  throttle('verify-email-code',s.user_id,12,600)
   transaction(() => {
     const row = one<{data:string}>("SELECT data FROM auth_challenges WHERE hash=? AND kind='email' AND expires>?",digest(code),seconds())
     const value = row && parse<{email:string;user:string}>(row.data)
     if (!value || value.user !== s.user_id) fail(422,'invalid_code','The verification code is invalid.')
     if (one('SELECT 1 FROM users WHERE email=? AND id<>?',value.email,s.user_id)) fail(409,'email_taken','This email is unavailable.')
     run('UPDATE users SET email=?,email_verified=1 WHERE id=?',value.email,s.user_id)
-    run('DELETE FROM auth_challenges WHERE hash=?',digest(code))
+    for (const old of all<{hash:string;data:string}>("SELECT hash,data FROM auth_challenges WHERE kind='email'")) {
+      try { if (parse<{user:string}>(old.data).user === s.user_id) run('DELETE FROM auth_challenges WHERE hash=?',old.hash) } catch {}
+    }
     audit(s.user_id,'account.email_verified',s.user_id)
   })
   return c.body(null,204)
@@ -216,10 +230,46 @@ auth.post('/email/verify', async c => {
 auth.patch('/profile', async c => {
   const s = requireSession(c)
   const x = await body(c,z.object({ displayName:z.string().trim().min(1).max(80), bio:z.string().max(1000),
-    private:z.boolean(),avatar:z.string().regex(/^[a-f0-9]{64}$/).nullable(), preferences:z.record(z.string().max(50),z.boolean()) }))
-  if (x.avatar && !one('SELECT 1 FROM media_owners WHERE hash=? AND user_id=?',x.avatar,s.user_id)) fail(422,'invalid_media','This image is unavailable.')
+    private:z.boolean(),avatar:z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),background:z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
+    preferences:z.record(z.string().max(50),z.boolean()) }))
+  const current=one<{avatar:string|null;background:string|null}>('SELECT avatar,profile_background AS background FROM users WHERE id=?',s.user_id)
+  if (!current) fail(404,'not_found','Account not found.')
+  for (const kind of ['avatar','background'] as const) {
+    const value=x[kind]
+    if (value && !one('SELECT 1 FROM media_owners WHERE hash=? AND user_id=?',value,s.user_id)) fail(422,'invalid_media','This image is unavailable.')
+  }
   transaction(() => {
-    run('UPDATE users SET display_name=?,bio=?,private=?,avatar=?,preferences=? WHERE id=?',x.displayName,x.bio,+x.private,x.avatar,json(x.preferences),s.user_id)
+    run('UPDATE users SET display_name=?,bio=?,private=?,preferences=? WHERE id=?',x.displayName,x.bio,+x.private,json(x.preferences),s.user_id)
+    for (const kind of ['avatar','background'] as const) {
+      const value=x[kind]
+      if (value===undefined) continue
+      if (value===null) {
+        run(`UPDATE users SET ${kind==='avatar'?'avatar':'profile_background'}=NULL WHERE id=?`,s.user_id)
+        run("DELETE FROM profile_image_submissions WHERE user_id=? AND kind=? AND status='pending'",s.user_id,kind)
+        audit(s.user_id,'profile_image.remove',s.user_id,{kind})
+        continue
+      }
+      if (value===current[kind]) continue
+      // The highest-access role is trusted for direct publication. Keep a
+      // record of the automatic approval so the image audit trail is complete.
+      if (s.roles.includes('superadmin')) {
+        const at=now(),note='最高权限账号上传，自动通过。'
+        run(`UPDATE users SET ${kind==='avatar'?'avatar':'profile_background'}=? WHERE id=?`,value,s.user_id)
+        const waiting=one<{id:string}>("SELECT id FROM profile_image_submissions WHERE user_id=? AND kind=? AND status='pending'",s.user_id,kind)
+        if (waiting) run("UPDATE profile_image_submissions SET status='approved',decision_note=?,reviewed_by=?,reviewed_at=? WHERE id=?",note,s.user_id,at,waiting.id)
+        else run("INSERT INTO profile_image_submissions(id,user_id,kind,hash,status,decision_note,reviewed_by,created_at,reviewed_at) VALUES(?,?,?,?,'approved',?,?,?,?)",id(),s.user_id,kind,value,note,s.user_id,at,at)
+        audit(s.user_id,'profile_image.auto_approved',s.user_id,{kind,hash:value})
+        continue
+      }
+      const waiting=one<{hash:string}>("SELECT hash FROM profile_image_submissions WHERE user_id=? AND kind=? AND status='pending'",s.user_id,kind)
+      if (waiting?.hash===value) continue
+      run("DELETE FROM profile_image_submissions WHERE user_id=? AND kind=? AND status='pending'",s.user_id,kind)
+      run("INSERT INTO profile_image_submissions(id,user_id,kind,hash,status,created_at) VALUES(?,?,?,?,'pending',?)",id(),s.user_id,kind,value,now())
+      audit(s.user_id,'profile_image.submit',s.user_id,{kind,hash:value})
+      const username=one<{username:string}>('SELECT username FROM users WHERE id=?',s.user_id)?.username??''
+      for (const a of all<{id:string}>("SELECT DISTINCT r.user_id AS id FROM roles r JOIN users u ON u.id=r.user_id WHERE u.disabled=0 AND r.role IN ('admin','superadmin') ORDER BY r.user_id"))
+        notify(a.id,'profile_image_submitted',{username,kind})
+    }
     for (const p of all<{id:string}>('SELECT id FROM projects WHERE owner_id=?',s.user_id)) reindex(p.id)
   })
   return c.json({ user: profile(s.user_id) })

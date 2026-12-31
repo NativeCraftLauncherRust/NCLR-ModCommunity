@@ -4,8 +4,8 @@ import { body,cached,enabled,fail,found,page,paged,permits,requireSession,router
 import { canEdit,filterProjects,projectView,visible,type Project } from '../projects/index.ts'
 
 export const community=router()
-type PublicUser={id:string;username:string;displayName:string;bio:string;avatar:string|null;private:number;createdAt:string}
-const userFields='id,username,display_name AS displayName,bio,avatar,private,created_at AS createdAt'
+type PublicUser={id:string;username:string;displayName:string;bio:string;avatar:string|null;background:string|null;private:number;createdAt:string}
+const userFields='id,username,display_name AS displayName,bio,avatar,profile_background AS background,private,created_at AS createdAt'
 function publicUser(username:string) {
   return found(one<PublicUser>('SELECT '+userFields+' FROM users WHERE username=? AND disabled=0',username))
 }
@@ -23,11 +23,36 @@ community.get('/users/:username',c=>{
   const followers=one<{count:number}>('SELECT count(*) count FROM follows f JOIN users u ON u.id=f.user_id WHERE followed_id=? AND u.disabled=0 AND u.private=0',u.id)?.count ?? 0
   const following=one<{count:number}>('SELECT count(*) count FROM follows f JOIN users u ON u.id=f.followed_id WHERE user_id=? AND u.disabled=0 AND u.private=0',u.id)?.count ?? 0
   const {id:_, ...view}=u
-  return cached(c,{...view,followers,following,projects:filterProjects(c,{owner:u.id}).items,
+  return cached(c,{...view,developer:!!one("SELECT 1 FROM roles WHERE user_id=? AND role='creator'",u.id),followers,following,projectCount:one<{count:number}>("SELECT count(*) count FROM projects WHERE owner_id=? AND status='published'",u.id)?.count ?? 0,projects:filterProjects(c,{owner:u.id,unbounded:true}).items,
     collections:all('SELECT id,name,description,cover FROM collections WHERE user_id=? AND public=1 ORDER BY created_at DESC LIMIT 12',u.id),
     activity:all(`SELECT f.id,f.kind,f.body,f.created_at AS createdAt FROM posts f LEFT JOIN projects p ON p.id=f.project_id
       LEFT JOIN versions v ON v.id=f.version_id WHERE f.user_id=? AND f.status='visible' AND (f.project_id IS NULL OR p.status='published')
       AND (f.version_id IS NULL OR v.status='published') AND (f.kind IN ('release','version','admin') OR ?=1) ORDER BY f.created_at DESC LIMIT 15`,u.id,+feature('posts'))})
+})
+type DeveloperApplication={id:string;status:string;motivation:string;experience:string;plan:string;decision_note:string|null;created_at:string;reviewed_at:string|null}
+const developerApplication=(row:DeveloperApplication|undefined)=>row&&({id:row.id,status:row.status,motivation:row.motivation,experience:row.experience,plan:row.plan,note:row.decision_note,createdAt:row.created_at,reviewedAt:row.reviewed_at})
+community.get('/developers/me',c=>{
+  const s=requireSession(c)
+  const row=one<DeveloperApplication>('SELECT id,status,motivation,experience,plan,decision_note,created_at,reviewed_at FROM developer_applications WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 1',s.user_id)
+  return c.json({developer:!!one("SELECT 1 FROM roles WHERE user_id=? AND role='creator'",s.user_id),application:developerApplication(row)??null})
+})
+community.post('/developers/applications',async c=>{
+  const s=requireSession(c)
+  throttle('developer-application',s.user_id,5,86400)
+  if (!!one("SELECT 1 FROM roles WHERE user_id=? AND role='creator'",s.user_id)||permits(c.get('session'),'admin'))
+    fail(409,'already_developer','This account already has developer publishing access.')
+  const x=await body(c,z.object({motivation:z.string().trim().min(20).max(2000),experience:z.string().trim().max(2000).default(''),plan:z.string().trim().max(2000).default('')}))
+  if (one("SELECT 1 FROM developer_applications WHERE user_id=? AND status='pending'",s.user_id))
+    fail(409,'application_pending','Your previous developer application is still waiting for review.')
+  const key=id()
+  transaction(()=>{
+    run('INSERT INTO developer_applications(id,user_id,motivation,experience,plan,status,created_at) VALUES(?,?,?,?,?,\'pending\',?)',key,s.user_id,x.motivation,x.experience,x.plan,now())
+    audit(s.user_id,'developer_application.submit',key,{})
+    const username=one<{username:string}>('SELECT username FROM users WHERE id=?',s.user_id)?.username??''
+    for(const a of all<{id:string}>("SELECT DISTINCT r.user_id AS id FROM roles r JOIN users u ON u.id=r.user_id WHERE u.disabled=0 AND r.role IN ('admin','superadmin') ORDER BY r.user_id"))
+      notify(a.id,'developer_application_received',{applicationId:key,username})
+  })
+  return c.json({id:key,status:'pending'},201)
 })
 community.get('/users/:username/:direction{followers|following}',c=>{
   const u=publicUser(pick(c,'username'))

@@ -5,7 +5,7 @@ import { config } from './config.ts'
 const verbs=new Set(['GET','POST','PUT','PATCH','DELETE'])
 const paging=['/projects','/projects/{slug}/versions','/collections','/feed','/notifications','/workspace/projects','/admin/reviews','/me/library']
 const queries:Record<string,string[]>={
-  '/api/v1/projects':['q','author','category','tag','api','platform','nclr','game','sort','since'],
+  '/api/v1/projects':['q','author','category','tag','api','platform','nclr','game','sort','since','official'],
   '/api/v1/projects/{slug}/versions':['api','platform','nclr','game','channel'],
   '/api/v1/projects/{slug}/versions/{version}':['api','platform','nclr','game'],
   '/api/v1/projects/{slug}/dependencies':['version','api','platform','nclr','game'],
@@ -35,7 +35,7 @@ const schemas={
   Error:object({error:object({code:string,message:string,requestId:string})}),
   Project:object({id:string,slug:string,internalId:string,name:string,summary:string,description:string,category:nullable,
     tags:strings,license:string,icon:nullable,screenshots:strings,sourceUrl:nullable,issuesUrl:nullable,authors:strings,username:string,
-    status:string,createdAt:string,updatedAt:string,publishedAt:nullable,favorites:integer,downloadRequests:integer,transfers:integer,
+    status:string,official:boolean,createdAt:string,updatedAt:string,publishedAt:nullable,favorites:integer,downloadRequests:integer,transfers:integer,
     api:string,platforms:strings,nclrVersions:strings},['id','slug','internalId','name','summary','description','status','createdAt','updatedAt']),
   File:object({name:string,size:integer,sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},url:nullable}),
   Version:object({id:string,name:string,version:string,changelog:string,channel:{enum:['stable','beta','alpha']},api:string,
@@ -54,13 +54,18 @@ const replies:Record<string,unknown>={
   'GET /api/v1/projects/{slug}/versions/{version}':{allOf:[
     ref('Version'),object({projectId:string,slug:string,appUrl:nullable}),
   ]},
-  'GET /api/v1/home':object({featured:arr(ref('Project')),trending:arr(ref('Project')),recent:arr(ref('Project')),newest:arr(ref('Project')),
+  'GET /api/v1/home':object({featured:arr(ref('Project')),trending:arr(ref('Project')),recent:arr(ref('Project')),newest:arr(ref('Project')),official:arr(ref('Project')),
     categories:arr({type:'object'}),announcements:arr({type:'object'})}),
   'GET /api/auth/session':ref('Session'),
   'POST /api/auth/register':ref('Session'),
   'POST /api/auth/login':{anyOf:[ref('Session'),ref('AppCredentials')]},
   'POST /api/auth/refresh':ref('AppCredentials'),
   'POST /api/auth/github/exchange':ref('AppCredentials'),
+  'GET /api/v1/workspace/projects/{slug}/publish-tokens':arr(object({id:string,name:string,created:integer,expires:integer,lastUsed:{type:['integer','null']}})),
+  'POST /api/v1/workspace/projects/{slug}/publish-tokens':object({id:string,name:string,token:credential,expires:integer}),
+  'POST /api/v1/ci/projects/{slug}/uploads':ref('Upload'),
+  'GET /api/v1/ci/projects/{slug}/uploads/{id}':ref('Upload'),
+  'POST /api/v1/ci/projects/{slug}/versions':object({id:string,status:string}),
   'POST /api/v1/uploads':ref('Upload'),
   'GET /api/v1/uploads/{id}':ref('Upload'),
   'POST /api/v1/workspace/projects':object({id:string,versionId:string}),
@@ -72,7 +77,7 @@ const replies:Record<string,unknown>={
     available:{anyOf:[ref('Version'),{type:'null'}]},revoked:boolean}))}),
 }
 const payloads:Record<string,unknown>={
-  'POST /api/auth/register':object({username:string,password:newCredential,captcha:string},['username','password']),
+  'POST /api/auth/register':object({username:string,password:newCredential,email:{...string,format:'email'},captcha:string},['username','password','email']),
   'POST /api/auth/login':object({username:string,password:credential,kind:{enum:['web','app']},label:string},['username','password']),
   'POST /api/auth/refresh':object({refreshToken:string}),
   'PATCH /api/auth/password':object({current:credential,password:newCredential}),
@@ -84,6 +89,8 @@ const payloads:Record<string,unknown>={
   'POST /api/auth/github/exchange':object({code:string,verifier:string,label:string},['code','verifier']),
   'POST /api/v1/workspace/projects':object({project,version}),
   'POST /api/v1/workspace/projects/draft':object({project,version}),
+  'POST /api/v1/workspace/projects/{slug}/publish-tokens':object({name:{type:'string',minLength:1,maxLength:64}}),
+  'POST /api/v1/ci/projects/{slug}/versions':version,
   'POST /api/v1/workspace/projects/{slug}/versions':version,
   'PATCH /api/v1/workspace/projects/{slug}':project,
   'PUT /api/v1/projects/{slug}/favorite':state,
@@ -110,7 +117,7 @@ const payloads:Record<string,unknown>={
   'PATCH /api/v1/admin/features':object({key:string,enabled:boolean,confirm}),
   'PATCH /api/v1/admin/users/{id}':object({roles:strings,disabled:boolean,reason:string,confirm},['reason','confirm']),
   'PATCH /api/v1/admin/collections/{id}':object({featured:{type:['integer','null']},reason:string,confirm}),
-  'PATCH /api/v1/admin/projects/{id}':object({status:string,featured:{type:['integer','null']},reason:string,confirm},['reason','confirm']),
+  'PATCH /api/v1/admin/projects/{id}':object({status:string,featured:{type:['integer','null']},official:boolean,reason:string,confirm},['reason','confirm']),
   'PATCH /api/v1/admin/{target}/{id}':moderation,
   'POST /api/v1/admin/jobs':object({kind:string,confirm}),
   'POST /api/v1/admin/jobs/{id}/retry':object({confirm}),
@@ -124,14 +131,17 @@ export function openapi(app:Hono<Env>) {
     if (!verbs.has(r.method)||!/^\/(api|files)\//.test(r.path)||r.path.includes('*')) continue
     const path=r.path.replace(/:([a-zA-Z_]+)(?:\{[^}]*\})?/g,'{$1}')
     const endpoint=r.method+' '+path
-    const binary=endpoint==='POST /api/v1/uploads' || endpoint==='POST /api/v1/media'
+    const ci=path.startsWith('/api/v1/ci/')
+    const upload=endpoint==='POST /api/v1/uploads'||endpoint==='POST /api/v1/ci/projects/{slug}/uploads'
+    const binary=upload || endpoint==='POST /api/v1/media'
     const avatar=endpoint==='POST /api/v1/media/avatar'
+    const fileDownload=path.startsWith('/files/') || (r.method==='GET'&&path==='/api/v1/admin/reviews/{id}/download')
     const tags=path.startsWith('/api/auth/')?'Authentication':path.includes('/admin/')?'Administration':path.includes('/workspace/')?'Creator workspace':path.startsWith('/files')?'Files':'Community'
     const parameters:unknown[]=[...path.matchAll(/\{(\w+)\}/g)].map(x=>({name:x[1],in:'path',required:true,schema:string}))
     if (avatar) parameters.push({name:'Content-Type',in:'header',required:true,schema:{enum:['image/jpeg','image/png','image/webp']}})
     for (const q of queries[path]??[]) parameters.push({name:q,in:'query',schema:string})
     if (r.method==='GET'&&paging.includes(path.slice(7))) for (const q of ['page','limit']) parameters.push({name:q,in:'query',schema:{type:'integer',minimum:1}})
-    if (endpoint==='POST /api/v1/uploads') {
+    if (upload) {
       for (const name of ['X-File-Name','Idempotency-Key']) parameters.push({name,in:'header',required:true,schema:string})
       parameters.push({name:'Content-Length',in:'header',required:true,schema:{type:'integer',minimum:22}})
     }
@@ -140,22 +150,23 @@ export function openapi(app:Hono<Env>) {
     const payload=payloads[endpoint]
     const model=replies[endpoint]
     const content=model ? {content:{'application/json':{schema:model}}} : {}
-    if (path.startsWith('/files/')) {
+    if (fileDownload) {
       parameters.push({name:'Range',in:'header',schema:string},{name:'If-Range',in:'header',schema:string})
     }
     const methods=paths[path]??={}
     const imageContent={content:{'image/png':{schema:{type:'string',format:'binary',maxLength:153600}},'image/jpeg':{schema:{type:'string',format:'binary',maxLength:153600}},'image/webp':{schema:{type:'string',format:'binary',maxLength:153600}}}}
     const operation={ operationId:(r.method.toLowerCase()+path).replace(/[^a-zA-Z0-9]+/g,'_'),tags:[tags],parameters,
-      security:publicGet||publicMutation?[]:[{AppBearer:[]},{WebCookie:[],CSRF:[]}],
+      security:ci?[{ProjectPublishToken:[]}]:publicGet||publicMutation?[]:[{AppBearer:[]},{WebCookie:[],CSRF:[]}],
       ...(binary||avatar||payload?{requestBody:{required:true,content:binary?{'application/octet-stream':{schema:{type:'string',format:'binary'}}}:
         avatar?imageContent.content:
         {'application/json':{schema:payload}}}}:{}),
       responses:{200:{description:'Successful response',...content},201:{description:'Created',...content},202:{description:'Accepted',...content},204:{description:'Completed'},304:{description:'Unchanged'},
-        ...(path.startsWith('/files/')?{200:{description:'Complete HMOD file',content:{'application/octet-stream':{schema:{type:'string',format:'binary'}}}},
+        ...(fileDownload?{200:{description:path.startsWith('/files/')?'Complete HMOD file':'Pending HMOD package for review',
+          content:{'application/octet-stream':{schema:{type:'string',format:'binary'}}}},
           206:{description:'Byte range'},416:{description:'Invalid byte range'}}:{}),
         default:{description:'API error',content:{'application/json':{schema:{$ref:'#/components/schemas/Error'}}}}}}
     methods[r.method.toLowerCase()]=operation
-    if (r.method==='GET'&&path.startsWith('/files/')) methods.head={...operation,operationId:operation.operationId.replace(/^get/,'head')}
+    if (fileDownload) methods.head={...operation,operationId:operation.operationId.replace(/^get/,'head')}
   }
   paths['/api/v1/registry/root.json']={get:{operationId:'get_v2_registry_root',tags:['Registry'],responses:{
     200:{description:'Signed catalog envelope',content:{'application/json':{schema:ref('RegistryEnvelope')}}},
@@ -173,6 +184,6 @@ export function openapi(app:Hono<Env>) {
     }}
   }
   return { openapi:'3.1.0',info:{title:'NCLR Mods',version:'2.0.0'},servers:[{url:config.origin}],paths,
-    components:{ securitySchemes:{AppBearer:{type:'http',scheme:'bearer'},WebCookie:{type:'apiKey',in:'cookie',name:config.secure?'__Host-nclr':'nclr_local'},
+    components:{ securitySchemes:{ProjectPublishToken:{type:'http',scheme:'bearer',description:'Project-scoped CI submission only'},AppBearer:{type:'http',scheme:'bearer'},WebCookie:{type:'apiKey',in:'cookie',name:config.secure?'__Host-nclr':'nclr_local'},
       CSRF:{type:'apiKey',in:'header',name:'X-CSRF-Token'}},schemas} }
 }

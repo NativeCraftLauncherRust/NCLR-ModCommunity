@@ -5,6 +5,10 @@ import { isIP } from 'node:net'
 import { config } from './config.ts'
 import { flush,record } from './projects/stats.ts'
 import app from './app.ts'
+import { normalizeLegacyFilenames } from './registry/index.ts'
+
+// Repair legacy upload/version rows before serving or signing catalog metadata.
+normalizeLegacyFilenames()
 
 const server=createServer({requestTimeout:185000,headersTimeout:10000,keepAliveTimeout:5000,maxHeaderSize:12*1024},async(req,res)=>{
   const abort=new AbortController()

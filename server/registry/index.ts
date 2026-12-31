@@ -3,12 +3,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, readdir
 import { join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 import { config } from '../config.ts'
-import { all, json, now, one, parse, putSetting, transaction } from '../database/index.ts'
+import { all, json, now, one, parse, putSetting, run, transaction } from '../database/index.ts'
 import { digest, fail, router } from '../http.ts'
 import { type Project, type Version } from '../projects/index.ts'
 import { type Manifest } from '../storage/uploads.ts'
 import { fileResponse } from '../storage/transfer.ts'
 import { syncPath } from '../storage/local.ts'
+import { portablePackageFilename } from '../storage/filename.ts'
+import { releaseIssue } from './metadata.ts'
 
 const index=join(config.data,'registry')
 const envelopePath=join(index,'root.json')
@@ -29,8 +31,22 @@ export function publicKey() {
   return createPublicKey(signingKey()).export({type:'spki',format:'der'}).subarray(-32).toString('base64url')
 }
 type Descriptor={path:string;sha256:string;size:number}
+export function normalizeLegacyFilenames() {
+  let changed=0
+  transaction(()=>{
+    for (const table of ['uploads','versions'] as const) {
+      for (const row of all<{id:string;filename:string}>(`SELECT id,filename FROM ${table}`)) {
+        const filename=portablePackageFilename(row.filename)
+        if (filename!==row.filename) changed+=run(`UPDATE ${table} SET filename=? WHERE id=?`,filename,row.id)
+      }
+    }
+  })
+  if (changed) console.log(json({event:'registry_filenames_normalized',count:changed}))
+  return changed
+}
 export function snapshot() {
   const key=signingKey()
+  normalizeLegacyFilenames()
   mkdirSync(join(index,'snapshots'),{recursive:true,mode:0o700})
   transaction(()=>{
     const state=one<{value:string}>("SELECT value FROM settings WHERE key='v2_revision'")
@@ -66,17 +82,29 @@ export function snapshot() {
     const mods=projects.flatMap(p=>{
       const releases=groups.get(p.id)
       if (!releases?.length) return []
-      return [{id:p.id,slug:p.slug,internalId:p.internal_id,name:p.name,summary:p.summary,description:p.description,category:p.category,
+      const catalogVersions=releases.flatMap(v=>{
+        const m=parse<Manifest>(v.manifest)
+        // Never sign invalid per-release metadata into the global catalog.
+        // One broken database row must not make older or newer launchers
+        // reject every other project in the same snapshot.
+        const issue=releaseIssue(v,m)
+        if (issue) {
+          console.log(json({event:'registry_release_skipped',project:p.id,version:v.version,field:issue}))
+          return []
+        }
+        const resolve=(d:Manifest['dependencies'][number])=>({...d,projectId:modMap.get(d.internalId)??null})
+        const item={version:v.version,apiVersion:v.api,gameVersions:parse(v.game_versions),nclrVersions:parse(v.nclr_versions),
+          platforms:parse(v.platforms),side:m.wasm?.side ?? m.side ?? 'client',wasm:m.wasm,capabilities:m.capabilities,dependencies:m.dependencies.map(resolve),
+          conflicts:m.conflicts.map(resolve),channel:v.channel,changelog:v.changelog,publishedAt:v.published_at,
+          available:v.status==='published',revoked:v.status==='revoked',
+          file:{id:v.id,name:portablePackageFilename(v.filename),size:v.size,sha256:v.hash,url:config.origin+'/files/'+v.id}}
+        return [item]
+      })
+      if (!catalogVersions.length) return []
+      const entry={id:p.id,slug:p.slug,internalId:p.internal_id,name:p.name,summary:p.summary,description:p.description,category:p.category,
         authors:parse<string[]>(p.authors),tags:parse<string[]>(p.tags),license:p.license,createdAt:p.created_at,updatedAt:p.updated_at,
-        versions:releases.map(v=>{
-          const m=parse<Manifest>(v.manifest)
-          const resolve=(d:Manifest['dependencies'][number])=>({...d,projectId:modMap.get(d.internalId)??null})
-          return {version:v.version,apiVersion:v.api,gameVersions:parse(v.game_versions),nclrVersions:parse(v.nclr_versions),
-            platforms:parse(v.platforms),side:m.wasm?.side ?? m.side ?? 'client',wasm:m.wasm,capabilities:m.capabilities,dependencies:m.dependencies.map(resolve),
-            conflicts:m.conflicts.map(resolve),channel:v.channel,changelog:v.changelog,publishedAt:v.published_at,
-            available:v.status==='published',revoked:v.status==='revoked',
-            file:{id:v.id,name:v.filename,size:v.size,sha256:v.hash,url:config.origin+'/files/'+v.id}}
-        })}]
+        versions:catalogVersions}
+      return [entry]
     })
     const catalog=Buffer.from(json({schemaVersion:2,revision,categories:all('SELECT id,name,name_zh AS nameZh FROM categories ORDER BY id'),mods}))
     const payload=Buffer.from(json({schemaVersion:2,revision,generatedAt:now(),catalog:write('catalog.json.zst',zstdCompressSync(catalog)),
