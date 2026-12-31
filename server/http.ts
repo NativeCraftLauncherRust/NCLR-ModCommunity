@@ -50,7 +50,7 @@ export function throttle(scope: string, subject: string, count: number, period: 
       DO UPDATE SET hits=hits+1 WHERE hits<?`, scope, digest(subject), window, count))
     fail(429, 'rate_limited', 'Too many requests. Try again later.')
 }
-export async function body<T extends z.ZodType>(c: C, schema: T): Promise<z.infer<T>> {
+export async function body<T extends z.ZodType>(c: C, schema: T, maxBytes = 128 * 1024): Promise<z.infer<T>> {
   if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? ''))
     fail(415, 'content_type', 'Use application/json.')
   const raw = c.req.raw.body?.getReader()
@@ -61,9 +61,9 @@ export async function body<T extends z.ZodType>(c: C, schema: T): Promise<z.infe
     const item = await raw.read()
     if (item.done) break
     size += item.value.byteLength
-    if (size > 128 * 1024) {
+    if (size > maxBytes) {
       void raw.cancel().catch(() => {})
-      fail(413, 'payload_too_large', 'JSON exceeds 128 KiB.')
+      fail(413, 'payload_too_large', `JSON exceeds ${Math.round(maxBytes / 1024)} KiB.`)
     }
     parts.push(item.value)
   }

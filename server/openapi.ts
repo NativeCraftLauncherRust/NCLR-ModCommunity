@@ -31,6 +31,22 @@ const reason=object({reason:string,confirm})
 const moderation=object({status:string,reason:string,confirm})
 const account=object({displayName:string,bio:string,private:boolean,avatar:nullable,preferences:{type:'object',additionalProperties:boolean}})
 const comment=object({body:string,parent:string},['body'])
+const requiredMod=object({id:{...string,minLength:1,maxLength:64},version:{...string,minLength:1,maxLength:64},side:{enum:['both','server']}},['id','version','side'])
+const launcherRoom=object({
+  id:{...string,pattern:'^\\d{8}$'},
+  host:object({username:string,displayName:string}),
+  gameVersion:nullable,
+  status:{enum:['starting','open','closed','failed']},
+  passwordProtected:boolean,
+  capacity:{...integer,minimum:2,maximum:16},
+  memberCount:integer,
+  requiredMods:arr(ref('RequiredMod')),
+  isHost:boolean,
+  joined:boolean,
+  createdAt:integer,
+  updatedAt:integer,
+  expiresAt:integer,
+},['id','host','status','passwordProtected','capacity','memberCount','requiredMods','isHost','joined'])
 const schemas={
   Error:object({error:object({code:string,message:string,requestId:string})}),
   Project:object({id:string,slug:string,internalId:string,name:string,summary:string,description:string,category:nullable,
@@ -46,6 +62,8 @@ const schemas={
   Session:object({user:{type:['object','null']},csrf:nullable,sessionId:string,recoveryCodes:strings},['user','csrf']),
   AppCredentials:object({accessToken:string,refreshToken:string,expiresIn:integer}),
   RegistryEnvelope:object({payload:string,signature:string}),
+  RequiredMod:requiredMod,
+  LauncherRoom:launcherRoom,
 }
 const replies:Record<string,unknown>={
   'GET /api/v1/projects':page(ref('Project')),
@@ -75,6 +93,11 @@ const replies:Record<string,unknown>={
   'GET /api/v1/registry/public-key':object({key:string,algorithm:{const:'Ed25519'},schemaVersion:{const:2}}),
   'POST /api/v1/updates':object({items:arr(object({project:string,version:string,
     available:{anyOf:[ref('Version'),{type:'null'}]},revoked:boolean}))}),
+  'GET /api/v1/launcher/rooms':object({version:{const:1},items:arr(ref('LauncherRoom')),page:integer,limit:integer,hasMore:boolean,serverTime:integer}),
+  'POST /api/v1/launcher/rooms':object({room:ref('LauncherRoom'),roomToken:string},['room','roomToken']),
+  'POST /api/v1/launcher/rooms/{id}/join':object({room:ref('LauncherRoom'),code:{...string,pattern:'^\\d{6}$'},
+    passwordBypassed:boolean,requiredMods:arr(ref('RequiredMod'))},['room','code','passwordBypassed','requiredMods']),
+  'POST /api/v1/launcher/rooms/{id}/report':object({roomId:string,status:{enum:['open','closed','failed']},expiresAt:integer}),
 }
 const payloads:Record<string,unknown>={
   'POST /api/auth/register':object({username:string,password:newCredential,email:{...string,format:'email'},captcha:string},['username','password','email']),
@@ -123,7 +146,10 @@ const payloads:Record<string,unknown>={
   'POST /api/v1/admin/jobs/{id}/retry':object({confirm}),
   'PUT /api/v1/admin/taxonomy/{kind}/{id}':object({name:string,nameZh:string,confirm},['name','confirm']),
   'PUT /api/v1/admin/announcements/{id}':object({title:string,body:string,active:boolean,notify:boolean,confirm},['title','body','active','confirm']),
-
+  'POST /api/v1/launcher/rooms':object({password:{...string,maxLength:64},gameVersion:nullable},[]),
+  'POST /api/v1/launcher/rooms/{id}/join':object({password:{...string,maxLength:64}},[]),
+  'POST /api/v1/launcher/rooms/{id}/report':object({status:{enum:['open','closed','failed']},code:{anyOf:[{...string,pattern:'^\\d{6}$'},nullable]},
+    requiredMods:arr(ref('RequiredMod'))},['status']),
 }
 export function openapi(app:Hono<Env>) {
   const paths:Record<string,Record<string,unknown>>={}
@@ -136,16 +162,20 @@ export function openapi(app:Hono<Env>) {
     const binary=upload || endpoint==='POST /api/v1/media'
     const avatar=endpoint==='POST /api/v1/media/avatar'
     const fileDownload=path.startsWith('/files/') || (r.method==='GET'&&path==='/api/v1/admin/reviews/{id}/download')
-    const tags=path.startsWith('/api/auth/')?'Authentication':path.includes('/admin/')?'Administration':path.includes('/workspace/')?'Creator workspace':path.startsWith('/files')?'Files':'Community'
+    const tags=path.startsWith('/api/auth/')?'Authentication':path.includes('/admin/')?'Administration':path.includes('/workspace/')?'Creator workspace':
+      path.startsWith('/api/v1/launcher/rooms')?'Multiplayer':path.startsWith('/files')?'Files':'Community'
     const parameters:unknown[]=[...path.matchAll(/\{(\w+)\}/g)].map(x=>({name:x[1],in:'path',required:true,schema:string}))
     if (avatar) parameters.push({name:'Content-Type',in:'header',required:true,schema:{enum:['image/jpeg','image/png','image/webp']}})
     for (const q of queries[path]??[]) parameters.push({name:q,in:'query',schema:string})
-    if (r.method==='GET'&&paging.includes(path.slice(7))) for (const q of ['page','limit']) parameters.push({name:q,in:'query',schema:{type:'integer',minimum:1}})
+    if (r.method==='GET'&&(paging.includes(path.slice(7))||path==='/api/v1/launcher/rooms'))
+      for (const q of ['page','limit']) parameters.push({name:q,in:'query',schema:{type:'integer',minimum:1}})
     if (upload) {
       for (const name of ['X-File-Name','Idempotency-Key']) parameters.push({name,in:'header',required:true,schema:string})
       parameters.push({name:'Content-Length',in:'header',required:true,schema:{type:'integer',minimum:22}})
     }
-    const publicGet=r.method==='GET' && (!/\/(me|workspace|admin|notifications|uploads|feedback|sessions)(\/|$)/.test(path))
+    const engineReport=endpoint==='POST /api/v1/launcher/rooms/{id}/report'
+    if (engineReport) parameters.push({name:'X-NCLR-Room-Token',in:'header',required:true,schema:string})
+    const publicGet=r.method==='GET' && path!=='/api/v1/launcher/rooms' && (!/\/(me|workspace|admin|notifications|uploads|feedback|sessions)(\/|$)/.test(path))
     const publicMutation=/^POST \/api\/auth\/(register|login|recover|refresh|github\/app|github\/exchange)$/.test(endpoint)||endpoint==='POST /api/v1/updates'
     const payload=payloads[endpoint]
     const model=replies[endpoint]
@@ -156,7 +186,7 @@ export function openapi(app:Hono<Env>) {
     const methods=paths[path]??={}
     const imageContent={content:{'image/png':{schema:{type:'string',format:'binary',maxLength:153600}},'image/jpeg':{schema:{type:'string',format:'binary',maxLength:153600}},'image/webp':{schema:{type:'string',format:'binary',maxLength:153600}}}}
     const operation={ operationId:(r.method.toLowerCase()+path).replace(/[^a-zA-Z0-9]+/g,'_'),tags:[tags],parameters,
-      security:ci?[{ProjectPublishToken:[]}]:publicGet||publicMutation?[]:[{AppBearer:[]},{WebCookie:[],CSRF:[]}],
+      security:ci?[{ProjectPublishToken:[]}]:engineReport?[{RoomToken:[]}]:publicGet||publicMutation?[]:[{AppBearer:[]},{WebCookie:[],CSRF:[]}],
       ...(binary||avatar||payload?{requestBody:{required:true,content:binary?{'application/octet-stream':{schema:{type:'string',format:'binary'}}}:
         avatar?imageContent.content:
         {'application/json':{schema:payload}}}}:{}),
@@ -184,6 +214,8 @@ export function openapi(app:Hono<Env>) {
     }}
   }
   return { openapi:'3.1.0',info:{title:'NCLR Mods',version:'2.0.0'},servers:[{url:config.origin}],paths,
-    components:{ securitySchemes:{ProjectPublishToken:{type:'http',scheme:'bearer',description:'Project-scoped CI submission only'},AppBearer:{type:'http',scheme:'bearer'},WebCookie:{type:'apiKey',in:'cookie',name:config.secure?'__Host-nclr':'nclr_local'},
+    components:{ securitySchemes:{ProjectPublishToken:{type:'http',scheme:'bearer',description:'Project-scoped CI submission only'},AppBearer:{type:'http',scheme:'bearer'},
+      RoomToken:{type:'apiKey',in:'header',name:'X-NCLR-Room-Token',description:'Room-scoped token held only by the host engine'},
+      WebCookie:{type:'apiKey',in:'cookie',name:config.secure?'__Host-nclr':'nclr_local'},
       CSRF:{type:'apiKey',in:'header',name:'X-CSRF-Token'}},schemas} }
 }

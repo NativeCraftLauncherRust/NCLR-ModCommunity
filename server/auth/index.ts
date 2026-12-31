@@ -49,7 +49,7 @@ function startSession(c: C, user: string, kind: 'app' | 'web', device: string) {
   return { accessToken: access, refreshToken: refresh, expiresIn: duration, user: profile(user), sessionId }
 }
 export function profile(user: string) {
-  const account = one('SELECT id,username,display_name AS displayName,bio,avatar,profile_background AS background,private,email,email_verified AS emailVerified,password IS NOT NULL AS passwordConfigured,preferences,created_at AS createdAt FROM users WHERE id=?', user)
+  const account = one<{ displayName: string; preferences: string }>('SELECT id,username,display_name AS displayName,bio,avatar,profile_background AS background,private,email,email_verified AS emailVerified,password IS NOT NULL AS passwordConfigured,preferences,created_at AS createdAt FROM users WHERE id=?', user)
   if (!account) return account
   const pending=all<{kind:string;hash:string}>("SELECT kind,hash FROM profile_image_submissions WHERE user_id=? AND status='pending'",user)
   return { ...account, pendingAvatar:pending.find(x=>x.kind==='avatar')?.hash??null, pendingBackground:pending.find(x=>x.kind==='background')?.hash??null, preferences: parse(account.preferences), roles: roles(user),
@@ -187,7 +187,7 @@ async function deliverEmailCode(user:string,email:string,displayName:string) {
   const hash = digest(code)
   transaction(() => {
     for (const old of all<{hash:string;data:string}>("SELECT hash,data FROM auth_challenges WHERE kind='email'")) {
-      try { if (parse<{user:string}>(old.data).user === user) run('DELETE FROM auth_challenges WHERE hash=?',old.hash) } catch {}
+      try { if (parse<{user:string}>(old.data).user === user) run('DELETE FROM auth_challenges WHERE hash=?',old.hash) } catch { continue }
     }
     run('INSERT INTO auth_challenges VALUES(?,?,?,?)', hash,'email',json({ email,user }),seconds()+600)
   })
@@ -221,7 +221,7 @@ auth.post('/email/verify', async c => {
     if (one('SELECT 1 FROM users WHERE email=? AND id<>?',value.email,s.user_id)) fail(409,'email_taken','This email is unavailable.')
     run('UPDATE users SET email=?,email_verified=1 WHERE id=?',value.email,s.user_id)
     for (const old of all<{hash:string;data:string}>("SELECT hash,data FROM auth_challenges WHERE kind='email'")) {
-      try { if (parse<{user:string}>(old.data).user === s.user_id) run('DELETE FROM auth_challenges WHERE hash=?',old.hash) } catch {}
+      try { if (parse<{user:string}>(old.data).user === s.user_id) run('DELETE FROM auth_challenges WHERE hash=?',old.hash) } catch { continue }
     }
     audit(s.user_id,'account.email_verified',s.user_id)
   })

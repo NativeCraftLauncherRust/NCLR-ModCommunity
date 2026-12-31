@@ -2,6 +2,7 @@ import { all, now, one } from '../database/index.ts'
 import { cached, fail, router } from '../http.ts'
 import { storage } from '../storage/local.ts'
 import { fileResponse } from '../storage/transfer.ts'
+import { rooms } from './rooms.ts'
 
 /**
  * Public, read-only surface consumed by the NCLR launcher.
@@ -9,6 +10,7 @@ import { fileResponse } from '../storage/transfer.ts'
  * current server time are returned. No website account is required.
  */
 export const launcher = router()
+launcher.route('/', rooms)
 
 type NoticeRow = {
   id: string; title: string; body: string; level: string; pinned: number; priority: number
