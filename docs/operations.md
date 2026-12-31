@@ -32,6 +32,8 @@ SESSION_SECRET
 TURNSTILE_SECRET_KEY
 ```
 
+In the GitHub `production` Environment, name the webhook credential `WEBHOOK_SECRET` (GitHub reserves the `GITHUB_` prefix). The deployment workflow maps it to the Worker binding `GITHUB_WEBHOOK_SECRET`. Use exactly the same value in the GitHub App webhook configuration.
+
 Set the public OAuth callback in GitHub as `https://mods.nclr.cc.cd/api/auth/github/callback`. Set the Webhook URL as `https://mods.nclr.cc.cd/api/webhooks/github`, with Pull request, Push and Workflow run events. Put `TURNSTILE_SITE_KEY` in the public build configuration. Register trusted values with independent channels: production `REGISTRY_PUBLIC_KEY`, `REGISTRY_STEWARD_GITHUB_IDS`, and the current App bot ID.
 
 ## Independent Registry publication

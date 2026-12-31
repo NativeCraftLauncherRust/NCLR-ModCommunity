@@ -1,3 +1,4 @@
+import { fetchNoRedirect } from './fetch-no-redirect'
 import { ApiError, type Env, readBounded, sha256 } from './context'
 import { createGitHubInstallationToken } from './github/app'
 import { githubJson, repoPath } from './github/client'
@@ -60,15 +61,15 @@ function ghStorage(env: Env): StagingStorage {
       if (!Number.isSafeInteger(release.id) || release.id <= 0) throw new ApiError(502,'staging_release','GitHub did not return the quarantine release.')
       const name = id + (contentType.startsWith('image/') ? '.img' : '.hmod')
       const address = 'https://uploads.github.com' + path + '/releases/' + release.id + '/assets?name=' + encodeURIComponent(name)
-      const response = await fetch(address,{method:'POST',headers:{...commonHeaders,Authorization:'Bearer '+token,
-        Accept:'application/vnd.github+json','Content-Type':'application/octet-stream'},body:bytes,redirect:'error',signal:AbortSignal.timeout(30000)})
+      const response = await fetchNoRedirect(address,{method:'POST',headers:{...commonHeaders,Authorization:'Bearer '+token,
+        Accept:'application/vnd.github+json','Content-Type':'application/octet-stream'},body:bytes,signal:AbortSignal.timeout(30000)})
       if (response.ok) {
         const asset = await response.json<{id:number;size:number;digest?:string;state:string}>()
         if (Number.isSafeInteger(asset.id) && asset.id > 0 && asset.size === bytes.length && asset.state === 'uploaded' &&
             (!asset.digest || asset.digest === 'sha256:'+digest)) return 'gh:'+asset.id
         if (Number.isSafeInteger(asset.id) && asset.id > 0) {
-          await fetch('https://api.github.com'+path+'/releases/assets/'+asset.id,{method:'DELETE',
-            headers:{...commonHeaders,Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(8000)}).then(dropBody).catch(()=>{})
+          await fetchNoRedirect('https://api.github.com'+path+'/releases/assets/'+asset.id,{method:'DELETE',
+            headers:{...commonHeaders,Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)}).then(dropBody).catch(()=>{})
         }
         throw new ApiError(502,'staging_upload','GitHub did not confirm the staged file.')
       }
@@ -81,8 +82,8 @@ function ghStorage(env: Env): StagingStorage {
           const existing = assets.find(asset=>asset.name===name)
           if (existing) {
             if (Number.isSafeInteger(existing.id) && existing.id > 0 && existing.state==='starter') {
-              await fetch('https://api.github.com'+path+'/releases/assets/'+existing.id,{method:'DELETE',
-                headers:{...commonHeaders,Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(8000)}).then(dropBody).catch(()=>{})
+              await fetchNoRedirect('https://api.github.com'+path+'/releases/assets/'+existing.id,{method:'DELETE',
+                headers:{...commonHeaders,Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)}).then(dropBody).catch(()=>{})
               throw new ApiError(503,'staging_retry','GitHub reclaimed an incomplete upload. Please retry.')
             }
             if (existing.state==='uploaded' && existing.size===bytes.length && existing.digest==='sha256:'+digest) return 'gh:'+existing.id
@@ -109,7 +110,7 @@ function ghStorage(env: Env): StagingStorage {
           !['release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'].includes(url.hostname)) {
           throw new ApiError(502,'staging_download','GitHub returned an unexpected asset host.')
         }
-        response = await fetch(url,{headers:{Accept:'application/octet-stream'},redirect:'error',signal})
+        response = await fetchNoRedirect(url,{headers:{Accept:'application/octet-stream'},signal})
       }
       const mime = response.headers.get('content-type')?.split(';')[0]
       if (!response.ok || Number(response.headers.get('content-length') ?? 0)>limit || mime === 'application/json') {
@@ -122,8 +123,8 @@ function ghStorage(env: Env): StagingStorage {
       const asset = privateAsset.exec(pointer)?.[1]
       if (!asset) return
       const {token,path} = await stageRepo(env)
-      const response = await fetch('https://api.github.com'+path+'/releases/assets/'+asset,{method:'DELETE',
-        headers:{...commonHeaders,Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(8000)})
+      const response = await fetchNoRedirect('https://api.github.com'+path+'/releases/assets/'+asset,{method:'DELETE',
+        headers:{...commonHeaders,Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)})
       await dropBody(response)
       if (!response.ok && response.status!==404) throw new ApiError(502,'staging_cleanup','GitHub could not remove an expired asset.')
     }

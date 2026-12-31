@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { session } from '../worker/auth'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { auth, session } from '../worker/auth'
 import { catalog } from '../worker/catalog'
 import { errorResponse, hmac, router, type Env } from '../worker/context'
 import { social } from '../worker/social'
@@ -61,6 +61,7 @@ function appFor() {
     await next()
   })
   app.onError(errorResponse)
+  app.route('/api/auth', auth)
   app.route('/api/v1', social)
   app.route('/api/v1', catalog)
   return app
@@ -126,7 +127,7 @@ beforeEach(async () => {
   revoke('published', 1)
 })
 
-afterEach(() => sqlite.close())
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); sqlite.close() })
 
 describe('social authorization and registry visibility', () => {
   it('checks the current actor on public interactions and protects private and staff lists', async () => {
@@ -355,5 +356,50 @@ describe('administration', () => {
     expect((await call('/admin/featured', 'admin')).data).toEqual([expect.objectContaining({project: null})])
     expect((await call('/admin/featured/published', 'admin', 'DELETE')).data).toMatchObject({removed: true})
     expect((await call('/admin/audit?action=featured.remove', 'admin')).pagination.total).toBe(1)
+  })
+})
+
+
+describe('GitHub OAuth callback', () => {
+  const state = 'a'.repeat(43)
+  const verifier = 'b'.repeat(43)
+  async function callback() {
+    env.GITHUB_OAUTH_CLIENT_ID = 'fixture-client'
+    env.GITHUB_OAUTH_CLIENT_SECRET = 'fixture-secret'
+    sqlite.prepare('INSERT INTO oauth_flows(state_hash,verifier,return_path,expires_at) VALUES(?,?,?,unixepoch()+600)')
+      .run(await hmac(secret, 'state:' + state), verifier, '/dashboard')
+    return app.request(site + '/api/auth/github/callback?code=fixture-code&state=' + state,
+      {headers:{Cookie:'__Host-nclr_oauth=' + state}}, env)
+  }
+  it('creates a user and a session after a successful token exchange', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({access_token:'fixture-access-token',token_type:'bearer'}))
+      .mockResolvedValueOnce(Response.json({id:900001,login:'new-account',name:'New account',avatar_url:null}))
+    vi.stubGlobal('fetch', fetchMock)
+    const response = await callback()
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe('/dashboard')
+    expect(response.headers.get('set-cookie')).toContain('__Host-nclr_session=')
+    expect(sqlite.prepare('SELECT username FROM users WHERE id=?').get('gh-900001')).toMatchObject({username:'new-account'})
+    expect(sqlite.prepare('SELECT user_id FROM sessions WHERE user_id=?').get('gh-900001')).toBeDefined()
+    expect(sqlite.prepare('SELECT count(*) AS count FROM oauth_flows').get()).toMatchObject({count:0})
+  })
+  it('returns a stage-specific error on upstream transport failure without leaking credentials', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fixture-secret')))
+    const log = vi.spyOn(console,'error').mockImplementation(() => {})
+    const response = await callback()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({error:{code:'oauth_token_exchange',requestId:'social-test'}})
+    expect(JSON.stringify(log.mock.calls)).not.toContain('fixture-secret')
+    expect(sqlite.prepare('SELECT count(*) AS count FROM oauth_flows').get()).toMatchObject({count:0})
+  })
+  it('identifies malformed profile responses separately', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({access_token:'fixture-access-token',token_type:'bearer'}))
+      .mockResolvedValueOnce(new Response('not JSON')))
+    vi.spyOn(console,'error').mockImplementation(() => {})
+    const response = await callback()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({error:{code:'oauth_profile_fetch'}})
   })
 })
