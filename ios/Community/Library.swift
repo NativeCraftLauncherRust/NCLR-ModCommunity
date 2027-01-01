@@ -25,7 +25,7 @@ extension Store{
         let row=J(["name":name.isEmpty ? slug:name,"sha":sha,"slug":slug,"version":version.str("version"),"filename":filename,"size":size] as [String:Any])
         let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         pending[sha]=row;progress[sha]=0;show("下载已开始，请保持前台")
-        tasks[sha]=Task{
+        tasks[sha]=Task{ [self] in
             defer{try? FileManager.default.removeItem(at:tmp);pending[sha]=nil;tasks[sha]=nil;progress[sha]=nil}
             do{
                 let delegate=ProgressSink(limit:Int64(size)){[weak self] p in Task{@MainActor in if self?.pending[sha] != nil {self?.progress[sha]=p}}}

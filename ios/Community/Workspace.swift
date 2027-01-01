@@ -169,7 +169,7 @@ struct Publish:View{
     }
     @ViewBuilder var metadata:some View{
         Section("基本信息"){
-            TextField("项目标识",text:$slug).textInputAutocapitalization(.never).disabled(editing)
+            TextField("项目标识",text:$slug).textInputAutocapitalization(.never).autocorrectionDisabled()
             TextField("名称",text:$name);TextField("摘要",text:$summary,axis:.vertical)
             TextField("项目说明",text:$descriptionText,axis:.vertical).lineLimit(4...16)
             Picker("分类",selection:$category){ForEach(categories.keys.sorted(),id:\.self){k in Text(categories[k]!).tag(k)}}
@@ -227,7 +227,7 @@ struct Publish:View{
         for (k,v) in ["sourceUrl":source,"issuesUrl":issues,"icon":icon]{p[k]=v.isEmpty ? NSNull() as Any:v}
         if creating && official{p["official"]=true}
         let v:[String:Any]=["uploadId":upload.id,"changelog":changelog,"channel":channel,"platforms":platforms.sorted(),"gameVersions":split(games),"nclrVersions":split(versions)]
-        let path="/workspace/projects"+(creating ? (draft ? "/draft":""):"/"+escape(slug)+(editing ? "":"/versions"))
+        let path="/workspace/projects"+(creating ? (draft ? "/draft":""):"/"+escape(original.str("slug"))+(editing ? "":"/versions"))
         let payload:[String:Any]=creating ? ["project":p,"version":v]:(editing ? p:v)
         do{_=try await app.request(path,editing ? "PATCH":"POST",payload);app.revision+=1;app.show("提交成功");dismiss()}catch{self.error=error.localizedDescription}
     }

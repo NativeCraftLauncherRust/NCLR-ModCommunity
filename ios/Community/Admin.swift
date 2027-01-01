@@ -163,7 +163,7 @@ struct AdminEditor:View{
     @State var images=[String]()
     var body:some View{
         Form{
-            if key != "launcher-notices"{TextField("标识",text:$id).textInputAutocapitalization(.never)}
+            if key == "taxonomy"{TextField("标识",text:$id).textInputAutocapitalization(.never)}
             TextField("名称或标题",text:$name)
             if key=="taxonomy"{
                 Picker("类型",selection:$kind){Text("分类").tag("categories");Text("标签").tag("tags")}
@@ -173,7 +173,7 @@ struct AdminEditor:View{
                 TextField("正文",text:$message,axis:.vertical).lineLimit(4...16)
                 if key=="announcements"{
                     Toggle("启用",isOn:$enabled);Toggle("发送通知",isOn:$notify)
-                    ConfirmAction(label:"保存公告",path:"/admin/announcements/"+escape(id),method:"PUT",fields:["title":name,"body":message,"active":enabled,"notify":notify])
+                    ConfirmAction(label:"保存公告",path:"/admin/announcements/"+(item.exists ? escape(id):"new"),method:"PUT",fields:["title":name,"body":message,"active":enabled,"notify":notify])
                 }else{launcher}
             }
         }.navigationTitle("编辑").onAppear{
