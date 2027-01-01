@@ -145,7 +145,7 @@ struct EditProfile:View{
                 PictureUpload(title:"背景",hash:$cover)
                 Toggle("隐藏主页资料与活动",isOn:$hidden)
             }
-            Section("通知偏好"){ForEach(options.keys.sorted(),id:\.self){key in Toggle(options[key]!,isOn:$prefs[key,default:true])}}
+            Section("通知偏好"){ForEach(options.keys.sorted(),id:\.self){key in Toggle(options[key]!,isOn:Binding(get:{prefs[key] ?? true},set:{prefs[key]=$0}))}}
             Button("保存"){
                 var d:[String:Any]=["displayName":name,"bio":bio,"private":hidden,"preferences":prefs]
                 if avatar != app.user.str("avatar"){d["avatar"]=avatar.isEmpty ? NSNull() as Any:avatar}

@@ -106,10 +106,10 @@ struct FilterSheet:View{
     @State var draft=[String:String]()
     var body:some View{
         NavigationStack{Form{
-            Picker("分类",selection:$draft["category",default:""]){Text("全部").tag("");ForEach(categories.keys.sorted(),id:\.self){k in Text(categories[k] ?? k).tag(k)}}
-            Picker("平台",selection:$draft["platform",default:""]){Text("全部").tag("");ForEach(["ios","ipados","macos","linux","windows","android"],id:\.self){Text($0).tag($0)}}
+            Picker("分类",selection:Binding(get:{draft["category"] ?? ""},set:{draft["category"]=$0})){Text("全部").tag("");ForEach(categories.keys.sorted(),id:\.self){k in Text(categories[k] ?? k).tag(k)}}
+            Picker("平台",selection:Binding(get:{draft["platform"] ?? ""},set:{draft["platform"]=$0})){Text("全部").tag("");ForEach(["ios","ipados","macos","linux","windows","android"],id:\.self){Text($0).tag($0)}}
             ForEach(["api","nclr","game","tag","author","since"],id:\.self){key in
-                TextField(["api":"Horizon API","game":"游戏版本","nclr":"NCLR 版本","tag":"标签","author":"作者","since":"起始日期 YYYY-MM-DD"][key] ?? key,text:$draft[key,default:""]).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField(["api":"Horizon API","game":"游戏版本","nclr":"NCLR 版本","tag":"标签","author":"作者","since":"起始日期 YYYY-MM-DD"][key] ?? key,text:Binding(get:{draft[key] ?? ""},set:{draft[key]=$0})).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
         }.navigationTitle("筛选模组").navigationBarTitleDisplayMode(.inline).toolbar{
             ToolbarItem(placement:.cancellationAction){Button("重置"){draft=[:]}}
