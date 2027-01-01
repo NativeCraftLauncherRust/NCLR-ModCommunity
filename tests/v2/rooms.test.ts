@@ -165,7 +165,17 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
     assert.equal(alice.body.code,null);
     assert.equal(alice.body.requiredMods.length,2);
     assert.equal((await act('launch',members[0],a)).body.error.code,'room_not_ready');
-    assert.equal((await act('lobby',null,a)).status,401);
+    // Even a valid host token, password or seat cannot substitute for a community login.
+    for (const [action,payload] of Object.entries({
+      join:{lobby:true,password:'friends'},close:{},lobby:a,chat:{...a,text:'hello'},ready:{...a,ready:true},
+      kick:{...h,target:a.seat},leave:a,launch:a,
+    })) {
+      for (const headers of [{},hostHeader]) {
+        const anonymous=await act(action,null,payload,headers);
+        assert.equal(anonymous.status,401,action);
+        assert.equal(anonymous.body.error.code,'login_required',action);
+      }
+    }
     assert.equal((await act('lobby',members[1],a)).status,403);
     assert.equal((await act('chat',members[1],{...a,text:'no'})).status,403);
     assert.equal((await act('ready',members[0],{...h,ready:true})).status,403);
