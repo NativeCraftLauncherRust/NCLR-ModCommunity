@@ -16,15 +16,8 @@ test('administrators publish their own mods while other creators still wait for 
     import {writeFileSync,mkdirSync} from 'node:fs';
     import {dirname} from 'node:path';
     const base='http://localhost:8080';
-    async function account(name){
-      const password=randomBytes(24).toString('base64url');
-      const r=await app.request(base+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:name,password})});
-      const {csrf}=await r.json();
-      return {cookie:r.headers.get('set-cookie').split(';')[0],csrf};
-    }
-    const creator=await account('plain-creator'),admin=await account('publishing-admin');
-    const adminId=one("SELECT id FROM users WHERE username='publishing-admin'").id;
-    run("INSERT INTO roles VALUES(?,'admin')",adminId);
+    const {fixtureSession:account}=await import(${JSON.stringify(resolve('tests/v2/session-fixture.ts'))});
+    const creator=await account('plain-creator','web','creator'),admin=await account('publishing-admin','web','admin');
     const manifest=(id,version)=>({internalId:id,name:id,version,authors:['Fixture'],description:'',license:'MIT',apiVersion:'0.2',capabilities:[],
       wasm:{side:'client',sha512:'x'.repeat(64),toolchain:'fixture'},dependencies:[],conflicts:[],file:{sha256:'pending',size:0}});
     function upload(account,id,version){
@@ -33,8 +26,10 @@ test('administrators publish their own mods while other creators still wait for 
       m.file={sha256:createHash('sha256').update(bytes).digest('hex'),size:bytes.length};
       mkdirSync(dirname(storage.stage(rowId)),{recursive:true});
       writeFileSync(storage.stage(rowId),bytes);
-      run("INSERT INTO uploads(id,user_id,idem,filename,size,hash,status,metadata,created,expires) VALUES(?,?,?,?,?,?,'ready',?,unixepoch(),unixepoch()+3600)",
-        rowId,one('SELECT id FROM users WHERE username=?',id==='plain_mod'?'plain-creator':'publishing-admin').id,rowId,'fixture.hmod',bytes.length,m.file.sha256,JSON.stringify(m));
+      const icon=randomBytes(32).toString('hex');
+      run('INSERT INTO media(hash,size,owner_id) VALUES(?,1,?)',icon,account.userId);
+      run("INSERT INTO uploads(id,user_id,idem,filename,size,hash,status,metadata,embedded_icon,created,expires) VALUES(?,?,?,?,?,?,'ready',?,?,unixepoch(),unixepoch()+3600)",
+        rowId,account.userId,rowId,'fixture.hmod',bytes.length,m.file.sha256,JSON.stringify(m),icon);
       return rowId;
     }
     const project={slug:'plain-mod',name:'Plain mod',summary:'Creates content',description:'',category:'utility',license:'MIT'};
@@ -95,15 +90,13 @@ test('the disk reserve rejects new uploads before writing a staging row',()=>{
   const env={...process.env,NODE_ENV:'test',DATA_DIR:root,PUBLIC_ORIGIN:'http://localhost:8080',DISK_RESERVE_BYTES:String(Number.MAX_SAFE_INTEGER),
     ENABLE_REGISTRATION:'1',TURNSTILE_SITE_KEY:'',TURNSTILE_SECRET:''}
   const input=`
-    import {randomBytes} from 'node:crypto';
     const {default:app}=await import(${JSON.stringify(resolve('server/app.ts'))});
     const {one}=await import(${JSON.stringify(resolve('server/database/index.ts'))});
-    const registration=await app.request('http://localhost:8080/api/auth/register',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'capacity-test',password:randomBytes(24).toString('base64url')})});
-    const {csrf}=await registration.json();
+    const {fixtureSession}=await import(${JSON.stringify(resolve('tests/v2/session-fixture.ts'))});
+    const {cookie,csrf}=await fixtureSession('capacity-test','web','creator');
     const file=Buffer.alloc(64);
     const response=await app.request('http://localhost:8080/api/v1/uploads',{
-      method:'POST',headers:{origin:'http://localhost:8080',cookie:registration.headers.get('set-cookie').split(';')[0],
+      method:'POST',headers:{origin:'http://localhost:8080',cookie,
         'x-csrf-token':csrf,'content-length':String(file.length),'x-file-name':'cap.hmod','idempotency-key':'capacity-regression'},
       body:file});
     console.log(JSON.stringify({status:response.status,code:(await response.json()).error.code,uploads:one('SELECT count(*) AS n FROM uploads').n}));
@@ -122,10 +115,9 @@ test('avatar uploads are limited to 150 KiB and shrink to a 512-pixel WebP',()=>
     import {randomBytes} from 'node:crypto';
     import sharp from 'sharp';
     const {default:app}=await import(${JSON.stringify(resolve('server/app.ts'))});
-    const registration=await app.request('http://localhost:8080/api/auth/register',{method:'POST',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'avatar-test',password:randomBytes(24).toString('base64url')})});
-    const {csrf}=await registration.json();
-    const headers={origin:'http://localhost:8080',cookie:registration.headers.get('set-cookie').split(';')[0],'x-csrf-token':csrf,'content-type':'image/png'};
+    const {fixtureSession}=await import(${JSON.stringify(resolve('tests/v2/session-fixture.ts'))});
+    const {cookie,csrf}=await fixtureSession('avatar-test');
+    const headers={origin:'http://localhost:8080',cookie,'x-csrf-token':csrf,'content-type':'image/png'};
     const large=await sharp({create:{width:2048,height:2048,channels:3,background:'#00a0ff'}}).png().toBuffer();
     const accepted=await app.request('http://localhost:8080/api/v1/media/avatar',{method:'POST',headers,body:large});
     const result=await accepted.json();

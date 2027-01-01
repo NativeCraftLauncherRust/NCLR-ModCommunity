@@ -15,24 +15,10 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
   const input = `
     import assert from 'node:assert/strict';
     const {default:app}=await import(${JSON.stringify(resolve('server/app.ts'))});
-    const {id,one,run}=await import(${JSON.stringify(resolve('server/database/index.ts'))});
-    const {hashPassword}=await import(${JSON.stringify(resolve('server/auth/password.ts'))});
+    const {one,run}=await import(${JSON.stringify(resolve('server/database/index.ts'))});
+    const {fixtureSession}=await import(${JSON.stringify(resolve('tests/v2/session-fixture.ts'))});
     const base='http://localhost:8080';
-    const passwords={};
-    async function seed(name,superadmin=false) {
-      const userId=id(), password='correct-horse-'+name;
-      passwords[name]=password;
-      run('INSERT INTO users(id,username,display_name,password,email_verified) VALUES(?,?,?,?,1)',
-        userId,name,name.toUpperCase(),await hashPassword(password));
-      if (superadmin) run("INSERT INTO roles(user_id,role) VALUES(?,'superadmin')",userId);
-      return userId;
-    }
-    async function login(name) {
-      const response=await app.request(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({username:name,password:passwords[name],kind:'app',label:'Room API test'})});
-      assert.equal(response.status,200);
-      return (await response.json()).accessToken;
-    }
+    async function login(name,role) { return (await fixtureSession(name,'app',role)).accessToken; }
     async function request(path,token,method='GET',payload,headers={}) {
       const response=await app.request(base+path,{method,headers:{
         ...(token?{Authorization:'Bearer '+token}:{}),
@@ -41,10 +27,9 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
       const text=await response.text();
       return {status:response.status,body:text?JSON.parse(text):null};
     }
-    const hostA=await seed('room-host-a'),hostB=await seed('room-host-b'),owner=await seed('room-owner',true);
     const members=[];
-    for (let i=0;i<10;i++) { await seed('room-member-'+i); members.push(await login('room-member-'+i)); }
-    const hostAToken=await login('room-host-a'),hostBToken=await login('room-host-b'),ownerToken=await login('room-owner');
+    for (let i=0;i<10;i++) members.push(await login('room-member-'+i));
+    const hostAToken=await login('room-host-a'),hostBToken=await login('room-host-b'),ownerToken=await login('room-owner','superadmin');
     const session=await request('/api/auth/session',ownerToken);
     assert.deepEqual(session.body.user.roles,['superadmin']);
 
