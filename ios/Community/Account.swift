@@ -1,6 +1,6 @@
 import SwiftUI
 import PhotosUI
-import WebKit
+
 
 struct PictureUpload:View {
     @EnvironmentObject var app:Store
@@ -51,11 +51,35 @@ struct Account:View {
     @State var quit=false
     var body:some View{
         List{
+            Section{
+                if app.signed{
+                    NavigationLink{Profile(username:app.user.str("username"))}label:{
+                        HStack(spacing:14){
+                            Artwork(hash:app.user.str("avatar"),size:64)
+                            VStack(alignment:.leading,spacing:5){
+                                Text(app.user.first("displayName","username")).font(.title3.bold())
+                                Text("@"+app.user.str("username")).font(.subheadline).foregroundStyle(.secondary)
+                                if app.user["emailVerified"].flag{Label("邮箱已验证",systemImage:"checkmark.seal.fill").font(.caption).foregroundStyle(green)}
+                            }
+                        }.padding(.vertical,7)
+                    }
+                    if !app.user["emailVerified"].flag{
+                        NavigationLink{VerifyEmail(address:app.user.str("email"))}label:{LabelRow("envelope.badge","验证邮箱，解锁社区互动")}
+                    }
+                }else{
+                    Button{app.login=true}label:{
+                        WelcomeCard(icon:"person.fill",title:"登录 NCLR",subtitle:"把喜欢的模组放进收藏，随时接着看。")
+                    }.buttonStyle(.plain).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    HStack{
+                        Button("创建账号"){app.authMode=1;app.login=true}
+                        Spacer()
+                        Button("找回密码"){app.authMode=2;app.login=true}
+                    }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).listRowBackground(Color.clear)
+                }
+            }
             if app.signed{
                 Section{
-                    NavigationLink{Profile(username:app.user.str("username"))}label:{HStack{Artwork(hash:app.user.str("avatar"));VStack(alignment:.leading){Text(app.user.first("displayName","username")).font(.headline);Text("@"+app.user.str("username")).foregroundStyle(.secondary)}}}
-                    if !app.user["emailVerified"].flag{NavigationLink("验证邮箱以使用社区功能"){Security()}}
-                    NavigationLink{Notifications()}label:{LabelRow("bell","通知 · \(app.unread)")}
+                    NavigationLink{Notifications()}label:{LabelRow("bell","通知")}.badge(app.unread)
                     NavigationLink{People(path:"/me/following")}label:{LabelRow("person.2","我的关注")}
                     NavigationLink{EditProfile()}label:{LabelRow("person.crop.circle","编辑资料与偏好")}
                     NavigationLink{Security()}label:{LabelRow("lock","账号与安全")}
@@ -65,72 +89,130 @@ struct Account:View {
                     if app.creator{NavigationLink{Workspace()}label:{LabelRow("shippingbox","创作者工作台")}}
                     if app.moderator{NavigationLink{Admin()}label:{LabelRow("checkmark.shield","管理后台")}}
                 }
-            }else{
-                Section{
-                    Button{app.login=true}label:{LabelRow("person.crop.circle","登录或注册 NCLR")}
-                    WebLink("官网登录与账号恢复","/mods/login")
-                }
             }
             Section{
                 Picker("外观",selection:$theme){Text("跟随系统").tag("system");Text("浅色").tag("light");Text("深色").tag("dark")}
                 Picker("文档与导航语言",selection:$lang){Text("简体中文").tag("zh");Text("English").tag("en")}
-                WebLink("社区首页","/mods/","globe")
-                WebLink("问题反馈","/feedback/","bubble.left")
-                WebLink("使用条款","/mods/terms");WebLink("隐私政策","/mods/privacy");WebLink("社区准则","/mods/guidelines")
+            }
+            Section{
+                NavigationLink{IssueComposer()}label:{LabelRow("bubble.left","意见与反馈")}
+                ForEach(["terms","privacy","guidelines"],id:\.self){key in
+                    NavigationLink{Policy(kind:key)}label:{LabelRow(key=="privacy" ? "hand.raised":"doc.text",policyTitle(key))}
+                }
             }
             if app.signed{Button("退出登录",role:.destructive){quit=true}}
-            Text("NCLR 社区 2.0.0").font(.caption).foregroundStyle(.secondary)
+            Text("NCLR 社区 2.1.0").font(.caption).foregroundStyle(.secondary).listRowBackground(Color.clear)
         }.navigationTitle(text("我的","Profile")).refreshable{await app.refresh()}
         .confirmationDialog("退出当前账号？",isPresented:$quit){Button("退出登录",role:.destructive){app.perform("/api/auth/logout",message:"已退出")}}
     }
 }
-struct AuthForm:View{
+
+struct Security:View{
     @EnvironmentObject var app:Store
     @Environment(\.dismiss) var dismiss
-    @State var mode=0
-    @State var name=""
-    @State var password=""
-    @State var email=""
-    @State var code=""
-    @State var error=""
-    @State var busy=false
-    @State var codes=[String]()
-    @State var success=""
-    @State var browser:Destination?
+    @State var action=""
     var body:some View{
-        Form{
-            if !codes.isEmpty{
-                Section("请立即妥善保存恢复码，关闭后不再显示"){Text(codes.joined(separator:"\n")).font(.body.monospaced()).textSelection(.enabled);Button("已保存，继续验证邮箱"){dismiss()}}
-            }else{
-                Picker("方式",selection:$mode){Text("登录").tag(0);Text("注册").tag(1);Text("找回").tag(2)}.pickerStyle(.segmented)
-                if mode==1 && app.caps["turnstile"].exists{Text("注册需要网站验证，请使用下方官网入口。")}
-                else{
-                    TextField("用户名",text:$name).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if mode==1{TextField("邮箱",text:$email).keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never)}
-                    if mode==2{TextField("恢复码",text:$code).textInputAutocapitalization(.never).autocorrectionDisabled()}
-                    SecureField(mode==0 ? "密码":"新密码，至少 8 位",text:$password).textContentType(mode==0 ? .password:.newPassword)
-                    ErrorText(error);if !success.isEmpty{Text(success)}
-                    Button(busy ? "提交中…":["登录","注册","重置密码"][mode]){Task{await submit()}}.disabled(busy || name.isEmpty || password.isEmpty || (mode==1 && email.isEmpty))
+        List{
+            Section("登录与验证"){
+                NavigationLink{VerifyEmail(address:app.user.str("email"))}label:{
+                    VStack(alignment:.leading,spacing:6){
+                        LabelRow("envelope",app.user["emailVerified"].flag ? "更换已验证邮箱":"验证邮箱")
+                        Text(app.user.str("email")).font(.caption).foregroundStyle(.secondary).privacySensitive()
+                    }
                 }
-                Button("通过官网继续"){browser=Destination(path:origin+"/mods/"+["login","register","recover"][mode])}
+                NavigationLink("修改密码"){PasswordForm()}
+                NavigationLink("更新恢复码"){PasswordForm(recovery:true)}
+                NavigationLink("登录设备"){DeviceSessions()}
+                if app.user["githubBound"].flag{LabeledContent("GitHub",value:"已绑定")}
             }
-        }.navigationTitle("NCLR 账号").interactiveDismissDisabled(!codes.isEmpty || busy)
-        .toolbar{if codes.isEmpty{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}}}}
-        .sheet(item:$browser,onDismiss:{Task{await app.refresh();if app.signed{dismiss()}}}){d in Browser(path:d.path)}
+            Section{
+                Button("停用账号",role:.destructive){action="disable"}
+                Button("申请删除账号",role:.destructive){action="request-deletion"}
+            }footer:{Text("两项操作都会立即停用账号并退出所有设备。删除申请由社区处理。")}
+        }.navigationTitle("账号与安全")
+        .confirmationDialog(action=="disable" ? "停用此账号并退出所有设备？":"停用账号并提交删除申请？",isPresented:Binding(get:{!action.isEmpty},set:{if !$0{action=""}}),titleVisibility:.visible,presenting:action){op in
+            Button(op=="disable" ? "确认停用":"确认申请删除",role:.destructive){
+                app.perform("/api/auth/close-account","POST",["action":op,"confirm":true]){dismiss()}
+            }
+        }
     }
-    func submit() async{
-        let action=mode;busy=true;error="";success="";defer{busy=false}
+}
+
+struct PasswordForm:View{
+    var recovery=false
+    @EnvironmentObject var app:Store
+    @Environment(\.dismiss) var dismiss
+    @State private var current=""
+    @State private var newValue=""
+    @State private var confirm=""
+    @State private var error=""
+    @State private var submitting=false
+    @State private var ask=false
+    @State private var codes=[String]()
+    var body:some View{
+        Group{
+            if codes.isEmpty{
+                Form{
+                    Section{
+                        SecureField("当前密码",text:$current).textContentType(.password)
+                        if !recovery{
+                            SecureField("新密码，至少 8 位",text:$newValue).textContentType(.newPassword)
+                            SecureField("确认新密码",text:$confirm).textContentType(.newPassword)
+                        }
+                    }footer:{Text(recovery ? "新恢复码生成后，旧恢复码立即失效。":"修改成功后，其他设备将自动退出。")}
+                    ErrorText(error)
+                    Button(recovery ? "生成新恢复码":"保存密码"){ask=true}.disabled(submitting || current.isEmpty || (!recovery && !validPassword(newValue)))
+                }
+            }else{BackupCodes(codes:codes){dismiss()}}
+        }.navigationTitle(recovery ? "更新恢复码":"修改密码")
+        .navigationBarBackButtonHidden(!codes.isEmpty || submitting)
+        .confirmationDialog(recovery ? "使旧恢复码失效？":"保存新密码并退出其他设备？",isPresented:$ask,titleVisibility:.visible){
+            Button("确认"){Task{await save()}}
+        }
+    }
+    func save()async{
+        guard !submitting else{return}
+        submitting=true;error="";defer{submitting=false}
         do{
-            var payload=["username":name,"password":password]
-            if action==1{payload["email"]=email}
-            if action==2{payload["code"]=code}
-            let res=try await app.request("/api/auth/"+["login","register","recover"][action],"POST",payload)
-            password="";code=""
-            if action==2{success="密码已更新，请重新登录";mode=0;return}
-            codes=res["recoveryCodes"].strs
-            await app.refresh()
-            if codes.isEmpty{if app.signed{dismiss()}else{error="无法确认登录状态，请检查网络后重试。"}}
+            if recovery{
+                codes=try await app.request("/api/auth/recovery-codes","POST",["password":current])["recoveryCodes"].strs
+                current=""
+            }else{
+                guard confirm==newValue else{throw AppError("两次输入的新密码不一致。")}
+                _=try await app.request("/api/auth/password","PATCH",["current":current,"password":newValue])
+                current="";newValue="";confirm=""
+                await app.refresh();app.revision+=1;app.show("密码已修改");dismiss()
+            }
         }catch{self.error=error.localizedDescription}
+    }
+}
+
+struct DeviceSessions:View{
+    @EnvironmentObject var app:Store
+    @State private var revoke=""
+    var body:some View{
+        List{
+            Loader("/api/auth/sessions"){d in
+                Rows(d.items){s in
+                    let here=s.id==app.session.str("sessionId")
+                    HStack(spacing:12){
+                        Image(systemName:s.str("kind")=="app" ? "iphone":"desktopcomputer").font(.title2).foregroundStyle(green)
+                        VStack(alignment:.leading,spacing:5){
+                            Text(s.str("label")).font(.headline)
+                            Text("登录于 "+String(s.str("createdAt").prefix(10))).font(.caption).foregroundStyle(.secondary)
+                            if s["expires"].n>0{Text("有效至 "+Date(timeIntervalSince1970:TimeInterval(s["expires"].n)).formatted(date:.abbreviated,time:.omitted)).font(.caption).foregroundStyle(.secondary)}
+                        }
+                        Spacer()
+                        if here{Text("本机").font(.caption).foregroundStyle(green)}
+                        else{Button("退出",role:.destructive){revoke=s.id}.buttonStyle(.borderless)}
+                    }
+                }
+                if d.items.count>1{Button("退出其他所有设备",role:.destructive){revoke="all"}}
+            }
+        }.navigationTitle("登录设备").refreshable{app.revision+=1}
+        .confirmationDialog("确认让选中的设备退出？",isPresented:Binding(get:{!revoke.isEmpty},set:{if !$0{revoke=""}}),titleVisibility:.visible,presenting:revoke){id in
+            Button("退出",role:.destructive){app.perform("/api/auth/sessions"+(id=="all" ? "":"/"+escape(id)),"DELETE",message:"已退出")}
+        }
     }
 }
 struct EditProfile:View{
@@ -161,52 +243,9 @@ struct EditProfile:View{
                 if cover != app.user.str("background"){d["background"]=cover.isEmpty ? NSNull() as Any:cover}
                 app.perform("/api/auth/profile","PATCH",d){dismiss()}
             }.disabled(name.isEmpty)
-            WebLink("官网账号设置","/mods/settings")
+
         }.navigationTitle("编辑资料").onAppear{
             let u=app.user;name=u.str("displayName");bio=u.str("bio");hidden=u["private"].flag;avatar=u.str("avatar");cover=u.str("background");prefs=u["preferences"].dict as? [String:Bool] ?? [:]
-        }
-    }
-}
-struct Security:View{
-    @EnvironmentObject var app:Store
-    @State var email=""
-    @State var code=""
-    @State var password=""
-    @State var current=""
-    @State var codes=[String]()
-    @State var error=""
-    @State var close=""
-    @Environment(\.dismiss) var dismiss
-    var body:some View{
-        Form{
-            Section(app.user["emailVerified"].flag ? "邮箱已验证":"邮箱验证"){
-                TextField("邮箱",text:$email).textInputAutocapitalization(.never).keyboardType(.emailAddress)
-                Button("发送验证码"){app.perform("/api/auth/email","POST",["email":email],message:"请查收邮箱")}
-                TextField("六位验证码",text:$code).keyboardType(.numberPad)
-                Button("验证邮箱"){app.perform("/api/auth/email/verify","POST",["code":code]){code=""}}
-            }
-            Section("密码与恢复码"){
-                SecureField("当前密码",text:$current);SecureField("新密码",text:$password)
-                Button("修改密码"){app.perform("/api/auth/password","PATCH",["current":current,"password":password]){current="";password=""}}.disabled(password.count<8)
-                Button("重新生成恢复码"){close="recovery"}.disabled(current.isEmpty)
-                if !codes.isEmpty{Text(codes.joined(separator:"\n")).font(.body.monospaced()).textSelection(.enabled)}
-                ErrorText(error)
-            }
-            Section("登录设备"){
-                Loader("/api/auth/sessions"){d in Rows(d.items){s in
-                    HStack{Text(s.str("label"));Spacer();if s.id==app.session.str("sessionId"){Text("当前设备")}else{Button("退出"){app.perform("/api/auth/sessions/"+s.id,"DELETE")}}}
-                }}
-                Button("退出其他设备"){close="others"}
-            }
-            WebLink("绑定与管理第三方登录","/mods/settings")
-            Section("账号管理"){Button("停用账号",role:.destructive){close="disable"};Button("申请删除账号",role:.destructive){close="request-deletion"}}
-        }.onAppear{email=app.user.str("email")}.navigationTitle("账号与安全")
-        .confirmationDialog("确认执行此操作？",isPresented:Binding(get:{!close.isEmpty},set:{if !$0{close=""}}),titleVisibility:.visible,presenting:close){op in
-            Button(["recovery":"重新生成并使旧恢复码失效","others":"退出其他设备","disable":"确认停用账号","request-deletion":"提交删除申请"][op] ?? "确认",role:.destructive){
-                if op=="others"{app.perform("/api/auth/sessions","DELETE")}
-                else if op=="recovery"{Task{do{codes=try await app.request("/api/auth/recovery-codes","POST",["password":current])["recoveryCodes"].strs;current=""}catch{self.error=error.localizedDescription}}}
-                else{app.perform("/api/auth/close-account","POST",["action":op,"confirm":true]){dismiss()}}
-            }
         }
     }
 }

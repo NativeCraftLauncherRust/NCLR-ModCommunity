@@ -29,12 +29,7 @@ struct NativeDownloads:View{
             }catch{failure=true}
         }
     }
-    @ViewBuilder func item(_ x:J)->some View{
-        VStack(alignment:.leading,spacing:6){
-            WebLink("下载 NCLR "+x.str("version")+" · IPA",x.str("url"),"arrow.down.circle")
-            Text("SHA-256  "+x.str("hash")).font(.caption2.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
-        }
-    }
+    func item(_ x:J)->some View{LauncherFile(item:x)}
 }
 struct Releases:View{
     @State var entries=read(resource("releases.json")).array
@@ -42,14 +37,14 @@ struct Releases:View{
     var body:some View{
         List{
             NativeDownloads()
-            WebLink("下载与校验 · 历史版本","/download/","arrow.down.circle")
+            Section{NavigationLink("安装包校验说明"){Article(path:"/download/")}}
             NavigationLink("离线安装说明"){Article(path:"/docs/")}
             if offline{Text("无法刷新，正在显示离线记录").foregroundStyle(.secondary)}
             Rows(entries){r in
                 VStack(alignment:.leading,spacing:10){
                     HStack{Text(r.str("version")).font(.title3.bold());Spacer();Text(r.str("date")).font(.caption)}
                     Text(r.str("body").replacingOccurrences(of:"。；",with:"。\n")).font(.subheadline).textSelection(.enabled)
-                    WebLink("完整发布记录",r.str("link"))
+                    DestinationLink("完整发布记录",r.str("link"))
                 }.padding(.vertical,8)
             }
         }.navigationTitle("版本更新").task{await refresh()}.refreshable{await refresh()}
@@ -62,11 +57,19 @@ struct Site:View{
     let pages=[["/","/technology/","/download/","/changelog/","/blog/"],["/docs/","/docs/sdk/","/docs/sdk/quickstart/","/docs/sdk/compatibility/","/docs/sdk/releases/","/docs/community/publish/"],["/support/","/feedback/","/about/","/contribute/","/brand/","/legal/"]]
     var body:some View{
         List{
+            if q.isEmpty{
+                Section{
+                    NavigationLink{Article(path:"/docs/")}label:{
+                        WelcomeCard(icon:"book.fill",title:text("使用指南","Guides"),subtitle:text("从安装启动器到发布首个模组。","From installation to your first mod."))
+                    }.buttonStyle(.plain).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+            }
             Section{
                 NavigationLink{Releases()}label:{LabelRow("arrow.down.circle",text("下载与更新","Downloads & updates"))}
                 NavigationLink{Notices()}label:{LabelRow("megaphone",text("启动器公告","Launcher notices"))}
                 NavigationLink{Supporters()}label:{LabelRow("heart",text("支持者排行榜","Supporters"))}
-                WebLink("GitHub Issues",repo+"/issues/new","bubble.left")
+                NavigationLink{IssueComposer()}label:{LabelRow("bubble.left","问题反馈")}
+                NavigationLink{DeveloperDocs()}label:{LabelRow("chevron.left.forwardslash.chevron.right","社区开发文档")}
             }
             ForEach(pages.indices,id:\.self){i in
                 Section([text("项目","Project"),text("文档","Documentation"),text("关于","About")][i]){
@@ -74,12 +77,12 @@ struct Site:View{
                         let key=(language=="en" ? "/en":"")+p
                         let doc=bundled[key]
                         if q.isEmpty || doc.pretty.localizedCaseInsensitiveContains(q){
-                            NavigationLink(doc.str("title")){Article(path:p)}
+                            NavigationLink(doc.str("title")){if p=="/support/"{Supporters()}else if p=="/feedback/"{IssueComposer()}else if p=="/changelog/"{Releases()}else{Article(path:p)}}
                         }
                     }
                 }
             }
-            Section{WebLink("GitHub",repo);WebLink("Horizon","https://playhorizon.dev/");WebLink("社区与接口文档","/docs/community/");WebLink("OpenAPI","/docs/community/openapi.json")}
+            Section{DestinationLink("GitHub",repo);DestinationLink("Horizon","https://playhorizon.dev/")}
         }.navigationTitle(text("官网与文档","Website & guides")).searchable(text:$q,prompt:"搜索文档全文")
     }
 }
@@ -91,8 +94,10 @@ struct Article:View{
     var body:some View{
         let d=bundled[key]
         ScrollView{LazyVStack(alignment:.leading,spacing:14){
-            WebLink(text("查看在线原文","Live edition"),key)
+
             Text(text("随应用保存的离线版本","Offline edition")).font(.caption).foregroundStyle(.secondary)
+            if path=="/support/"{NavigationLink("支持者排行榜"){Supporters()}}
+            if path=="/download/" || path=="/changelog/"{NavigationLink("下载最新版本"){Releases()}}
             Rows(d["blocks"].array){b in
                 let s=b.str("text"),kind=b.str("kind"),u=b.str("url")
                 if kind=="link"{
@@ -105,7 +110,7 @@ struct Article:View{
                             let dest=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".png")
                             try FileManager.default.moveItem(at:file,to:dest);app.share=ShareItem(url:dest)
                         }catch{app.problem=error.localizedDescription}}}
-                    }else{WebLink(s,u,"arrow.up.right")}
+                    }else{DestinationLink(s,u,"arrow.up.right")}
                 }else if kind.hasPrefix("h"){Text(s).font(kind=="h1" ? .title.bold():.title3.bold()).padding(.top,6)}
                 else if kind=="pre"{ScrollView(.horizontal){Text(s).font(.footnote.monospaced()).textSelection(.enabled).padding()}.background(surface,in:RoundedRectangle(cornerRadius:12))}
                 else {Text((kind=="li" ? "• ":"")+s).textSelection(.enabled)}
@@ -122,11 +127,11 @@ struct Supporters:View{
     @State var busy=false
     var body:some View{
         List{
-            WebLink("前往爱发电","https://afdian.com/a/nclauncher","heart")
+            DestinationLink("前往爱发电","https://afdian.com/a/nclauncher","heart")
             Rows(list){x in HStack{Text(x.str("rank")).foregroundStyle(.secondary);Text(x.str("name"))}}
             ErrorText(error)
             if more {Button(busy ? "载入中…":"查看更多"){Task{await load()}}.disabled(busy)}
-            WebLink("支持我们","/support/")
+
         }.navigationTitle("支持者").task{if list.isEmpty{await load()}}
     }
     func load() async{
@@ -144,7 +149,7 @@ struct Notices:View{
         if items.isEmpty{Text("暂无公告")}
         Rows(items){n in VStack(alignment:.leading,spacing:10){
             Text(n.str("title")).font(.headline);Text(n.str("body"))
-            if !n["action"].str("url").isEmpty{WebLink(n["action"].str("label"),n["action"].str("url"))}
+            if !n["action"].str("url").isEmpty{DestinationLink(n["action"].str("label"),n["action"].str("url"))}
             Rows(n["images"].array){img in AsyncImage(url:URL(string:img.str("url"),relativeTo:rootURL)){i in i.resizable().scaledToFit()}placeholder:{ProgressView()}}
         }}
     }}.navigationTitle("启动器公告")}

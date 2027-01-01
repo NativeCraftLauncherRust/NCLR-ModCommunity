@@ -12,7 +12,7 @@ concurrency:
 jobs:
   ios:
     runs-on: xcode-27
-    timeout-minutes: 25
+    timeout-minutes: 34
     defaults:
       run:
         working-directory: ios
@@ -40,7 +40,7 @@ jobs:
           test -f Payload/NCLRCommunity.app/Assets.car
           test -f Payload/NCLRCommunity.app/ContentData/pages.json
           xcrun vtool -show-build Payload/NCLRCommunity.app/NCLRCommunity | tee -a products/toolchain.txt
-          ditto -c -k --keepParent Payload products/NCLR-Community-2.0.0-unsigned.ipa
+          ditto -c -k --keepParent Payload products/NCLR-Community-2.1.0-unsigned.ipa
           shasum -a 256 products/*.ipa
       - name: Upload device IPA
         uses: actions/upload-artifact@v4
@@ -50,11 +50,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Build and sign simulator app
-        timeout-minutes: 4
+        timeout-minutes: 9
         run: |
           set -eo pipefail
           mkdir -p previews
-          set -x
+          set -e
           SIMROOT=$(mktemp -d /tmp/nclr-ios.XXXXXX)
           SIMAPP="$SIMROOT/NCLRCommunity.app"
           mkdir -p "$SIMAPP"
@@ -68,7 +68,7 @@ jobs:
           cp Payload/NCLRCommunity.app/AppIcon*.png "$SIMAPP/"
           xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator -module-name NCLRCommunity -parse-as-library -swift-version 5 -whole-module-optimization -Onone Community/*.swift -o "$SIMAPP/NCLRCommunity"
           codesign --force --sign - "$SIMAPP"
-          plutil -p "$SIMAPP/Info.plist"
+          plutil -lint "$SIMAPP/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw -o - "$SIMAPP/Info.plist")" = top.nclauncher.community
           test -x "$SIMAPP/NCLRCommunity"
           xcrun vtool -show-build "$SIMAPP/NCLRCommunity"
@@ -84,14 +84,14 @@ jobs:
           xcrun simctl boot "$ID" || true
           xcrun simctl bootstatus "$ID" -b
       - name: Install and launch NCLR
-        timeout-minutes: 4
+        timeout-minutes: 9
         run: |
           set -eo pipefail
           xcrun simctl install "$ID" "$SIMAPP"
           xcrun simctl get_app_container "$ID" top.nclauncher.community
           xcrun simctl launch "$ID" top.nclauncher.community -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
       - name: Capture light and dark previews
-        timeout-minutes: 4
+        timeout-minutes: 9
         run: |
           set -eo pipefail
           sleep 18

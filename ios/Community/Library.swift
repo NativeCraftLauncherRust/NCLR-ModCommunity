@@ -30,7 +30,7 @@ extension Store{
             do{
                 let delegate=ProgressSink(limit:Int64(size)){[weak self] p in Task{@MainActor in if self?.pending[sha] != nil {self?.progress[sha]=p}}}
                 let (local,response)=try await client.download(for:URLRequest(url:url),delegate:delegate)
-                guard (response as? HTTPURLResponse)?.statusCode==200,response.url?.host=="nclauncher.top" else{throw AppError("该版本不可用，请刷新列表")}
+                guard (response as? HTTPURLResponse)?.statusCode==200,response.url?.host==rootURL.host else{throw AppError("该版本不可用，请刷新列表")}
                 try FileManager.default.moveItem(at:local,to:tmp)
                 try await verified(tmp,hash:sha,count:size)
                 try Task.checkCancellation()
@@ -66,6 +66,7 @@ struct Library:View{
     var body:some View{
         ScrollView{
             VStack(alignment:.leading,spacing:16){
+                LibraryIntro()
                 Picker("资料库",selection:$segment){Text(text("下载","Files")).tag(0);Text(text("本机收藏","Local")).tag(1);Text(text("账号收藏","Cloud")).tag(2)}.pickerStyle(.segmented)
                 if segment==0 {local}
                 else if segment==1 {if app.stars.isEmpty{ContentUnavailableView("尚未收藏",systemImage:"star")};ModList(mods:app.stars)}
@@ -77,7 +78,7 @@ struct Library:View{
                     }
                 }else{Button("登录后查看"){app.login=true}}
             }.padding()
-        }.navigationTitle(text("资料库","Library")).onAppear{app.checkFiles()}
+        }.background(surface).navigationTitle(text("资料库","Library")).onAppear{app.checkFiles()}
         .onChange(of:app.pending.count){_,n in if n>0{segment=0}}
         .confirmationDialog("仅删除本机下载的文件？",isPresented:Binding(get:{deleting != nil},set:{if !$0{deleting=nil}}),presenting:deleting){r in
             Button("删除",role:.destructive){do{try FileManager.default.removeItem(at:docs.appendingPathComponent(r.str("filename")));app.checkFiles()}catch{app.problem=error.localizedDescription}}

@@ -29,9 +29,15 @@ struct Discover:View {
                     TextField(text("搜索模组、作者或 ID","Search mods or creators"),text:$q).textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused).submitLabel(.search).onSubmit{sort=q.isEmpty ? "trending":"relevance";offset+=1}
                     if !q.isEmpty {Button{q="";sort="trending"}label:{Image(systemName:"xmark.circle.fill")}}
                     Button{showFilters=true}label:{Image(systemName:filters.values.contains(where:{!$0.isEmpty}) ? "line.3.horizontal.decrease.circle.fill":"slider.horizontal.3").foregroundStyle(green).frame(width:32,height:34)}
-                }.padding(.horizontal,13).padding(.vertical,6).foregroundStyle(.secondary).background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:16))
+                }.padding(.horizontal,13).padding(.vertical,6).foregroundStyle(.secondary).background(tintBG,in:RoundedRectangle(cornerRadius:16))
                 if q.isEmpty && !focused && filters.values.allSatisfy({$0.isEmpty}) {
                     NavigationLink{Releases()}label:{Banner(version:release)}.buttonStyle(.plain)
+                    HStack(spacing:8){
+                        NavigationLink{ScrollView{Collections().padding()}.navigationTitle("模组合集")}label:{Shortcut(icon:"square.stack.3d.up.fill",title:text("合集","Packs"),hue:.orange)}
+                        NavigationLink{Notices()}label:{Shortcut(icon:"megaphone.fill",title:text("公告","Notices"),hue:.indigo)}
+                        NavigationLink{Article(path:"/docs/")}label:{Shortcut(icon:"book.fill",title:text("指南","Guide"))}
+                        NavigationLink{IssueComposer()}label:{Shortcut(icon:"bubble.left.and.text.bubble.right.fill",title:text("反馈","Feedback"),hue:.pink)}
+                    }.buttonStyle(.plain)
                     if let note=home["announcements"].array.first{
                         NavigationLink{Announcements()}label:{Label(note.str("title"),systemImage:"megaphone.fill").font(.subheadline).lineLimit(1)}
                     }
@@ -39,19 +45,20 @@ struct Discover:View {
                 HStack{
                     ScrollView(.horizontal,showsIndicators:false){
                         HStack(spacing:20){ForEach(picks,id:\.0){p in
-                            Button{sort=p.0}label:{Text(text(p.1,p.2)).font(.subheadline.bold()).foregroundStyle(sort==p.0 ? Color.primary:Color.secondary).padding(.vertical,11).overlay(alignment:.bottom){if sort==p.0{Capsule().fill(green).frame(width:21,height:3)}}}
+                            Button{withAnimation(.snappy){sort=p.0}}label:{Text(text(p.1,p.2)).font(.subheadline.bold()).foregroundStyle(sort==p.0 ? Color.primary:Color.secondary).padding(.vertical,11).overlay(alignment:.bottom){if sort==p.0{Capsule().fill(green).frame(width:21,height:3)}}}
                         }}
                     }
-                    Button{grid.toggle()}label:{Image(systemName:grid ? "list.bullet":"square.grid.2x2").frame(width:34,height:40)}
+                    Button{withAnimation(.snappy){grid.toggle()}}label:{Image(systemName:grid ? "list.bullet":"square.grid.2x2").frame(width:34,height:40)}
                 }
                 if !problem.isEmpty {Button{offset+=1}label:{Label(problem,systemImage:"arrow.clockwise").font(.footnote)}}
                 let cols=[GridItem(.adaptive(minimum:grid ? 142:315),spacing:20)]
-                LazyVGrid(columns:cols,spacing:14){Rows(data.items){m in ModRow(m:m,grid:grid)}}
+                LazyVGrid(columns:cols,spacing:12){Rows(data.items){m in ModRow(m:m,grid:grid)}}
                 if busy {ProgressView().frame(maxWidth:.infinity)}
                 if !busy && data.items.isEmpty{ContentUnavailableView.search(text:q)}
                 if data["hasMore"].flag && !busy {Button("加载更多"){Task{await fetch(true)}}.frame(maxWidth:.infinity)}
             }.padding(.horizontal,18).padding(.bottom,18)
-        }.navigationTitle("NCLR "+text("社区","Community")).navigationBarTitleDisplayMode(.inline)
+        }.background(LinearGradient(colors:[green.opacity(0.13),surface,surface],startPoint:.topLeading,endPoint:.bottom).ignoresSafeArea())
+        .navigationTitle("NCLR "+text("社区","Community")).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.topBarLeading){NavigationLink{Site()}label:{Image(systemName:"book")}}
             ToolbarItem(placement:.topBarTrailing){
@@ -60,6 +67,7 @@ struct Discover:View {
             }
         }
         .sheet(isPresented:$showFilters){FilterSheet(filters:$filters)}
+        .sensoryFeedback(.selection,trigger:sort)
         .scrollDismissesKeyboard(.interactively)
         .task{
             if !data.exists {let d=read(cache);data=d.exists ? d:read(resource("initial.json"))}
@@ -94,9 +102,9 @@ struct Banner:View {
     var body:some View{
         VStack(alignment:.leading,spacing:10){
             Label(text("启动器更新","Launcher release"),systemImage:"sparkles").font(.caption.bold()).foregroundStyle(.mint)
-            Text("NCLR "+version).font(.title.bold()).minimumScaleFactor(0.7).lineLimit(1)
+            Text("NCLR "+version).font(.system(.title,design:.rounded,weight:.bold)).contentTransition(.numericText()).minimumScaleFactor(0.7).lineLimit(1)
             Label(text("查看更新","What's new"),systemImage:"arrow.up.right").font(.caption.bold()).foregroundStyle(.black).padding(.horizontal,14).padding(.vertical,8).background(.white,in:Capsule())
-        }.foregroundStyle(.white).padding(22).frame(maxWidth:.infinity,minHeight:164,alignment:.leading)
+        }.foregroundStyle(.white).padding(22).frame(maxWidth:.infinity,minHeight:154,alignment:.leading)
         .background{GeometryReader{g in
             Image(uiImage:UIImage(contentsOfFile:resource("mist.webp").path) ?? UIImage()).resizable().scaledToFill().frame(width:g.size.width,height:g.size.height).clipped()
             LinearGradient(colors:[.black.opacity(0.72),.black.opacity(0.03)],startPoint:.leading,endPoint:.trailing)
@@ -137,7 +145,7 @@ struct ModRow:View{
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             if !grid {NavigationLink{Project(slug:m.str("slug"),seed:m,versionsFirst:true)}label:{Image(systemName:app.files.contains{$0.str("slug")==m.str("slug")} ? "checkmark":"arrow.down.to.line").font(.system(size:16,weight:.semibold)).frame(width:39,height:39).background(green.opacity(0.1),in:Circle())}.accessibilityLabel("选择下载版本")}
-        }.padding(.bottom,14).overlay(alignment:.bottom){Divider()}.contextMenu{
+        }.padding(13).background(tintBG,in:RoundedRectangle(cornerRadius:20,style:.continuous)).contextMenu{
             Button(app.stars.contains{$0.id==m.id} ? "取消本机收藏":"本机收藏"){app.mark(m)}
             ShareLink(item:URL(string:origin+"/mods/project/"+escape(m.str("slug")))!)
         }
@@ -214,14 +222,14 @@ struct Project:View{
                         LabeledContent("授权协议",value:m.str("license"))
                         LabeledContent("作者",value:m["authors"].strs.joined(separator:" · "))
                         Text(m["tags"].strs.joined(separator:" · ")).foregroundStyle(.secondary)
-                        if !m.str("sourceUrl").isEmpty{WebLink("源代码",m.str("sourceUrl"))}
-                        if !m.str("issuesUrl").isEmpty{WebLink("项目问题",m.str("issuesUrl"))}
+                        if !m.str("sourceUrl").isEmpty{DestinationLink("源代码",m.str("sourceUrl"))}
+                        if !m.str("issuesUrl").isEmpty{DestinationLink("项目问题",m.str("issuesUrl"))}
                         Loader(path+"/related"){related in if !related.items.isEmpty{Text("相关模组").font(.headline);ModList(mods:related.items)}}
                     }else if section==1 {versions}
                     else if section==2{Conversation(path:path+"/comments")}
                     else{Feedback(path:path+"/feedback")}
                 }
-                WebLink("项目完整页面","/mods/project/"+escape(slug))
+
             }.padding().frame(maxWidth:820,alignment:.leading)
         }.navigationTitle(seed.str("name")).navigationBarTitleDisplayMode(.inline)
         .toolbar{ShareLink(item:URL(string:origin+"/mods/project/"+escape(slug))!)}
@@ -241,7 +249,7 @@ struct Project:View{
             Menu{
                 Reaction(kind:"project",target:m.id,count:m["likes"].n)
                 NavigationLink("举报项目"){Report(kind:"project",target:slug)}
-                NavigationLink("查看合集"){Collections()}
+                NavigationLink("添加到合集"){AddToCollection(slug:slug,project:m.id)}
             }label:{Image(systemName:"ellipsis.circle").frame(width:36,height:36)}
         }.font(.subheadline)
     }
@@ -263,6 +271,18 @@ struct Project:View{
                     Rows(v["dependencies"].array+v["conflicts"].array){x in Text([x.str("kind"),x.str("internalId"),x.str("version")].joined(separator:" · ")).font(.footnote)}
                     Text(v.first("changelog","note")).font(.subheadline)
                     DisclosureGroup("SHA-256"){Text(v["file"].str("sha256")).font(.caption.monospaced()).textSelection(.enabled)}
+                    if !v["dependencies"].array.isEmpty || !v["conflicts"].array.isEmpty{
+                        DisclosureGroup("查看依赖与冲突"){
+                            Loader(endpoint(path+"/dependencies",["version":v.str("version")])){d in
+                                ForEach(["dependencies","conflicts"],id:\.self){k in
+                                    Rows(d[k].array){dep in
+                                        let caption=(k=="dependencies" ? "依赖 · ":"冲突 · ")+dep.str("internalId")
+                                        if dep.str("slug").isEmpty{Text(caption)}else{NavigationLink(caption){Project(slug:dep.str("slug"))}}
+                                    }
+                                }
+                            }
+                        }
+                    }
                     NavigationLink("举报此版本"){Report(kind:"version",target:v.id)}.font(.caption)
                 }.panel()
             }

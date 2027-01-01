@@ -11,7 +11,7 @@ struct Admin:View{
                 ForEach(sections,id:\.0){s in if app.admin || basic.contains(s.0){
                     NavigationLink(s.1){AdminSection(key:s.0,title:s.1)}
                 }}
-                WebLink("在线后台","/mods/admin/")
+
             }else{Text("需要审核员或管理员权限")}
         }.navigationTitle("管理后台")
     }
@@ -60,10 +60,12 @@ struct AdminSection:View{
                             }
                         }
                     }
-                    if key=="taxonomy"{Text(d["tags"].pretty).font(.caption)}
+                    if key=="taxonomy"{
+                        Section("标签"){Rows(d["tags"].array){item in NavigationLink(item.first("nameZh","name","id")){AdminEditor(key:"taxonomy",item:item,kind:"tags")}}}
+                    }
                 }
             }.id(path)
-            WebLink("在线管理","/mods/admin/"+(key=="launcher-notices" ? "launcher":reviews.contains(key) ? "reviews":key))
+
         }.navigationTitle(title).searchable(text:$q).refreshable{app.revision+=1}
     }
 }
@@ -131,8 +133,7 @@ struct AdminRecord:View{
     func downloadReview() async{
         do{
             var req=URLRequest(url:URL(string:origin+"/api/v1"+target+"/download")!)
-            let cookies=await app.cookies.allCookies().filter{$0.domain=="nclauncher.top" && $0.path=="/"}
-            req.allHTTPHeaderFields=HTTPCookie.requestHeaderFields(with:cookies)
+            try await app.authorize(&req)
             let (url,r)=try await app.client.download(for:req)
             guard (r as? HTTPURLResponse)?.statusCode==200 else{throw AppError("审核包不可用")}
             let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".hmod")

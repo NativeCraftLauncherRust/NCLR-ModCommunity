@@ -21,7 +21,7 @@ struct Social:View{
                 if d.items.isEmpty{ContentUnavailableView("暂无动态",systemImage:"bubble.left")}
                 Rows(d.items){p in PostCard(p:p)}
             }.id(mode)}
-            WebLink("完整社区","/mods/community")
+
         }.frame(maxWidth:820).padding()}.background(surface)
         .navigationTitle(text("社区","Community")).toolbar{
             ToolbarItemGroup(placement:.topBarTrailing){
@@ -46,7 +46,7 @@ struct PostCard:View{
     var p:J
     var body:some View{
         VStack(alignment:.leading,spacing:12){
-            HStack{Author(p:p);Spacer();Text(["share":"分享","release":"版本发布","announcement":"公告","development":"开发动态","admin":"站务"][p.str("kind")] ?? p.str("kind")).font(.caption).foregroundStyle(.secondary)}
+            HStack{Author(p:p);Spacer();Text(["share":"分享","release":"版本发布","version":"版本更新","announcement":"公告","development":"开发动态","admin":"站务"][p.str("kind")] ?? p.str("kind")).font(.caption).foregroundStyle(.secondary)}
             Text(p.str("body")).textSelection(.enabled)
             if !p.str("slug").isEmpty{NavigationLink{Project(slug:p.str("slug"))}label:{Label(p.str("projectName")+"  "+p.str("version"),systemImage:"shippingbox")}}
             HStack{
@@ -181,6 +181,10 @@ struct Profile:View{
         let path="/users/"+escape(username)
         ScrollView{VStack(alignment:.leading,spacing:16){
             Loader(path){u in
+                if !u.str("background").isEmpty{
+                    AsyncImage(url:URL(string:origin+"/media/"+u.str("background")+".webp")){img in img.resizable().scaledToFill()}placeholder:{surface}
+                        .frame(maxWidth:.infinity).frame(height:146).clipShape(RoundedRectangle(cornerRadius:20))
+                }
                 HStack{Artwork(hash:u.str("avatar"),size:64);VStack(alignment:.leading){Text(u.str("displayName")).font(.title2.bold());Text("@"+username).foregroundStyle(.secondary)}}
                 if u["private"].flag{Text("该用户隐藏了个人资料")}
                 else{
@@ -195,7 +199,7 @@ struct Profile:View{
                     Rows(u["activity"].array){p in PostCard(p:p)}
                 }
             }
-            WebLink("在线主页","/mods/user/"+escape(username))
+
         }.padding()}.navigationTitle(username).navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -211,7 +215,7 @@ struct Collections:View{
             Loader("/collections"){d in Rows(d.items){c in
                 NavigationLink{CollectionDetail(id:c.id)}label:{HStack{Artwork(hash:c.str("cover"));VStack(alignment:.leading){Text(c.str("name")).font(.headline);Text(c.str("username")).font(.caption)}}.frame(maxWidth:.infinity,alignment:.leading).panel()}
             }}
-            WebLink("官网合集","/mods/collections")
+
         }
     }
 }
@@ -254,8 +258,28 @@ struct CollectionDetail:View{
                 }
                 Rows(c.items){m in ModRow(m:m);if mine {Button("移出合集"){app.perform(path+"/projects/"+escape(m.str("slug")),"PUT",["enabled":false])}}}
             }
-            WebLink("查看在线合集","/mods/collections/"+id)
+
         }.padding()}.confirmationDialog("确认删除合集？",isPresented:$deleting){Button("删除",role:.destructive){app.perform(path,"DELETE"){dismiss()}}}
     }
 }
 
+
+struct AddToCollection:View{
+    @EnvironmentObject var app:Store
+    let slug:String,project:String
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        List{
+            if app.signed{
+                NavigationLink("新建合集"){CollectionEditor()}
+                Loader("/me/library"){d in
+                    Rows(d["collections"].array){row in
+                        Button(row.str("name")){
+                            app.perform("/collections/"+row.id+"/projects/"+escape(slug),"PUT",["enabled":true],message:"已添加到合集"){dismiss()}
+                        }
+                    }
+                }
+            }else{Button("请先登录"){app.login=true}}
+        }.navigationTitle("添加到合集")
+    }
+}

@@ -19,14 +19,14 @@ struct Developer:View{
                 }
             }
             NavigationLink("开发 SDK"){Article(path:"/docs/sdk/")}
-            WebLink("开发者中心","/mods/developer")
+
         }.navigationTitle("开发者")
     }
 }
 struct Workspace:View{
     var body:some View{
         List{
-            Section{NavigationLink("发布新模组"){Publish()};WebLink("在线工作台","/mods/dashboard")}
+            Section{NavigationLink("发布新模组"){Publish()}}
             Section("统计与反馈"){Loader("/workspace/overview"){d in
                 Metrics(data:d["metrics"])
                 Rows(d["feedback"].array){x in NavigationLink(x.str("name")+" · "+x.str("body")){FeedbackThread(item:x)}}
@@ -55,7 +55,7 @@ struct Manage:View{
                     NavigationLink("编辑项目信息"){Publish(original:d["project"],editing:true)}
                     NavigationLink("发布新版本"){Publish(original:d["project"])}
                     NavigationLink("发布令牌"){Tokens(path:path+"/publish-tokens")}
-                    WebLink("在线管理","/mods/dashboard/projects/"+escape(slug))
+
                     Menu("更改可见性"){ForEach(["published","unlisted","archived"],id:\.self){v in Button(v){visibility=v;confirm=true}}}
                 }
                 Section("维护者"){
@@ -143,7 +143,7 @@ struct Publish:View{
             ErrorText(error)
             if creating{Toggle("保存为草稿",isOn:$draft)}
             Button(editing ? "保存更改":draft ? "保存草稿":app.admin ? "直接发布":"提交审核"){confirm=true}.disabled(busy || (!editing && upload.str("status") != "ready"))
-            WebLink("在线投稿",creating ? "/mods/dashboard/projects/new":"/mods/dashboard/projects/"+escape(original.str("slug"))+(editing ? "":"/new-version"))
+
         }.navigationTitle(editing ? "编辑项目":creating ? "发布模组":"新版本")
         .onAppear{if !initialized{initialized=true;populate()}}
         .fileImporter(isPresented:$choose,allowedContentTypes:[.data]){result in
