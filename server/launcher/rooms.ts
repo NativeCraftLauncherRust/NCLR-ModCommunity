@@ -22,6 +22,7 @@ type RoomRow = {
   passwordHash: string | null
   gameVersion: string | null
   lobby: number
+  hidden: number
   capacity: number
   tokenHash: string
   status: 'starting' | 'open' | 'closed' | 'failed'
@@ -69,6 +70,7 @@ const accessSchema = z.object({
   kick: hash.optional(),
 }).strict()
 const createSchema = z.object({
+  hidden: z.boolean().optional(),
   lobby: z.boolean().optional(),
   requiredMods: requiredMods.optional(),
   password: z.string().max(64).nullable().optional(),
@@ -107,7 +109,7 @@ function expireRooms(at: number) {
 
 function roomRow(id: string) {
   return one<RoomRow>(`SELECT r.id,r.host_id AS hostId,u.username AS hostUsername,u.display_name AS hostDisplayName,
-      r.password_hash AS passwordHash,r.game_version AS gameVersion,r.capacity,r.lobby,r.token_hash AS tokenHash,
+      r.password_hash AS passwordHash,r.game_version AS gameVersion,r.capacity,r.lobby,r.hidden,r.token_hash AS tokenHash,
       r.status,r.code,r.required_mods AS requiredMods,r.created_at AS createdAt,r.updated_at AS updatedAt,r.expires_at AS expiresAt
     FROM launcher_rooms r JOIN users u ON u.id=r.host_id WHERE r.id=?`, id)
 }
@@ -121,6 +123,7 @@ function publicRoom(row: RoomRow, session: Session, omitMods = false) {
     status: row.status,
     passwordProtected: !!row.passwordHash,
     lobby: !!row.lobby,
+    hidden: !!row.hidden,
     capacity: row.capacity,
     memberCount,
     requiredMods: omitMods ? undefined : parse<RequiredMod[]>(row.requiredMods),
@@ -151,14 +154,14 @@ rooms.get('/rooms', c => {
   expireRooms(at)
   const p = page(c)
   const rows = all<PublicRoomRow>(`SELECT r.id,r.host_id AS hostId,u.username AS hostUsername,u.display_name AS hostDisplayName,
-      NULL AS passwordHash,r.game_version AS gameVersion,r.capacity,r.lobby,NULL AS tokenHash,r.status,NULL AS code,
+      NULL AS passwordHash,r.game_version AS gameVersion,r.capacity,r.lobby,r.hidden,NULL AS tokenHash,r.status,NULL AS code,
       r.required_mods AS requiredMods,r.created_at AS createdAt,r.updated_at AS updatedAt,r.expires_at AS expiresAt,
       (r.password_hash IS NOT NULL) AS passwordProtected,
       (SELECT count(*) FROM launcher_room_members m WHERE m.room_id=r.id) AS memberCount,
       (r.host_id=?) AS isHost,
       EXISTS(SELECT 1 FROM launcher_room_members m WHERE m.room_id=r.id AND m.user_id=?) AS joined
     FROM launcher_rooms r JOIN users u ON u.id=r.host_id
-    WHERE r.status IN ('starting','open') AND r.expires_at>?
+    WHERE r.hidden=0 AND r.status IN ('starting','open') AND r.expires_at>?
     ORDER BY CASE r.status WHEN 'open' THEN 0 ELSE 1 END,r.created_at DESC,r.id
     LIMIT ? OFFSET ?`, session.user_id, session.user_id, at, p.limit + 1, p.offset)
   const items = rows.slice(0, p.limit).map(row => ({
@@ -168,6 +171,7 @@ rooms.get('/rooms', c => {
     status: row.status,
     passwordProtected: !!row.passwordProtected,
     lobby: !!row.lobby,
+    hidden: !!row.hidden,
     capacity: row.capacity,
     memberCount: row.memberCount,
     requiredMods: parse<RequiredMod[]>(row.requiredMods),
@@ -178,6 +182,18 @@ rooms.get('/rooms', c => {
     expiresAt: row.expiresAt,
   }))
   return c.json({ version: 1, ...paged(items, p), serverTime: at })
+})
+
+rooms.get('/rooms/:id', c => {
+  const session = requireSession(c)
+  throttle('room-lookup', session.user_id, 60, 600)
+  const id = c.req.param('id') ?? ''
+  if (!/^\d{8}$/.test(id)) fail(404, 'room_not_found', 'Room not found.')
+  expireRooms(seconds())
+  const room = liveRoom(id)
+  checkKick(id, session.user_id)
+  c.header('Cache-Control', 'private, no-store')
+  return c.json({ room: publicRoom(room, session) })
 })
 
 rooms.post('/rooms', async c => {
@@ -199,9 +215,9 @@ rooms.post('/rooms', async c => {
       }
     }
     if (!roomId) fail(503, 'room_id_unavailable', 'Could not allocate a room ID. Try again.')
-    run(`INSERT INTO launcher_rooms(id,host_id,password_hash,game_version,capacity,token_hash,status,lobby,required_mods,created_at,updated_at,expires_at)
-      VALUES(?,?,?,?,?,?,'starting',?,?,?,?,?)`, roomId, session.user_id, passwordHash, input.gameVersion ?? null,
-      ROOM_CAPACITY, digest(token), input.lobby ? 1 : 0, json(input.requiredMods ?? []), at, at, at + START_TTL)
+    run(`INSERT INTO launcher_rooms(id,host_id,password_hash,game_version,capacity,token_hash,status,lobby,hidden,required_mods,created_at,updated_at,expires_at)
+      VALUES(?,?,?,?,?,?,'starting',?,?,?,?,?,?)`, roomId, session.user_id, passwordHash, input.gameVersion ?? null,
+      ROOM_CAPACITY, digest(token), input.lobby ? 1 : 0, input.hidden ? 1 : 0, json(input.requiredMods ?? []), at, at, at + START_TTL)
     run("INSERT INTO launcher_room_members(room_id,user_id,role,joined_at,seat) VALUES(?,?,'host',?,?)", roomId, session.user_id, at, hostSeat)
     audit(session.user_id, 'room.create', roomId, { gameVersion: input.gameVersion ?? null, passwordProtected: !!passwordHash })
     return roomRow(roomId)!

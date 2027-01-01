@@ -45,6 +45,8 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
     const room=created.body.room,roomToken=created.body.roomToken;
     assert.match(room.id,/^\\d{8}$/);
     assert.equal(room.status,'starting');
+    assert.equal(room.hidden,false);
+    assert.equal((await request('/api/v1/launcher/rooms/'+room.id,hostBToken)).body.room.hidden,false);
     assert.equal(room.passwordProtected,true);
     assert.equal(room.capacity,8);
     assert.equal(room.memberCount,1);
@@ -154,9 +156,25 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
     assert.equal(failedJoin.body.error.code,'room_failed');
 
     // A full lobby can assemble, talk, and free seats before the world opens.
-    const lobby=await request('/api/v1/launcher/rooms',hostAToken,'POST',{lobby:true,password:'friends',requiredMods:mods.slice(0,2)});
+    const lobby=await request('/api/v1/launcher/rooms',hostAToken,'POST',{lobby:true,hidden:true,password:'friends',requiredMods:mods.slice(0,2)});
     assert.equal(lobby.status,201);
     const lobbyId=lobby.body.room.id, hostSeat=lobby.body.seat;
+    const endpoint='/api/v1/launcher/rooms/'+lobbyId;
+    assert.equal(lobby.body.room.hidden,true);
+    for(const token of [hostAToken,members[0],ownerToken])
+      assert.deepEqual((await request('/api/v1/launcher/rooms',token)).body.items,[]);
+    assert.equal((await request(endpoint,null)).status,401);
+    for(const invalid of [endpoint.slice(0,-1),endpoint+'1',endpoint.slice(0,-1)+'x'])
+      assert.equal((await request(invalid,members[0])).status,404);
+    const found=await request(endpoint,members[0]);
+    assert.equal(found.status,200);
+    assert.equal(found.body.room.id,lobbyId);
+    assert.equal(found.body.room.hidden,true);
+    assert.equal(found.body.room.joined,false);
+    assert.equal(found.body.room.passwordProtected,true);
+    assert.equal(found.body.room.memberCount,1);
+    for(const key of ['code','tokenHash','roomToken','passwordHash','seat','ticket','messages','members'])
+      assert.equal(key in found.body.room || key in found.body,false);
     const hostHeader={'X-NCLR-Room-Token':lobby.body.roomToken};
     const act=(action,token,body,headers)=>request('/api/v1/launcher/rooms/'+lobbyId+'/'+action,token,'POST',body,headers);
     const admit=token=>act('join',token,{lobby:true,password:'friends'});
@@ -224,6 +242,9 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
     assert.equal((await act('kick',hostAToken,{...h,target:a2.seat})).status,204);
     assert.equal((await act('lobby',members[0],a2)).body.error.code,'room_kicked');
     assert.equal((await admit(members[0])).body.error.code,'room_kicked');
+    assert.equal((await request(endpoint,members[0])).status,403);
+    assert.equal((await request(endpoint,ownerToken)).body.room.status,'open');
+    assert.deepEqual((await request('/api/v1/launcher/rooms',ownerToken)).body.items,[]);
     assert.equal((await act('launch',members[0],a2)).status,403);
     assert.deepEqual((await act('access',null,access,hostHeader)).body.allowed,[]);
     const replacement=await admit(members[6]);
@@ -236,12 +257,14 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
     assert.deepEqual((await act('access',null,{...access,kick:kickHash},hostHeader)).body.allowed,[]);
     assert.equal((await act('lobby',ownerToken,adm)).body.error.code,'room_kicked');
     assert.equal((await act('leave',hostAToken,h)).status,204);
+    assert.equal((await request(endpoint,hostAToken)).status,410);
     for(const table of ['members','chat','kicks']) assert.equal(one('SELECT count(*) AS n FROM launcher_room_'+table+' WHERE room_id=?',lobbyId).n,0);
     assert.equal((await act('access',null,access,hostHeader)).status,410);
 
     const openapi=await app.request(base+'/docs/community/openapi.json');
     const spec=await openapi.json();
     assert.deepEqual(spec.paths['/api/v1/launcher/rooms'].get.security,[{AppBearer:[]},{WebCookie:[],CSRF:[]}]);
+    assert.deepEqual(spec.paths['/api/v1/launcher/rooms/{id}'].get.security,spec.paths['/api/v1/launcher/rooms'].get.security);
     assert.deepEqual(spec.paths['/api/v1/launcher/rooms/{id}/report'].post.security,[{RoomToken:[]}]);
 
     for(const action of ['chat','lobby','ready','kick','launch','leave'])
