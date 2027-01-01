@@ -8,11 +8,40 @@ func releaseList() async throws -> [J]{
     guard !matches.isEmpty else{throw AppError("没有可用的更新记录")}
     return matches.map{r in J(["date":html.substring(with:r.range(at:1)),"version":html.substring(with:r.range(at:2)),"body":html.substring(with:r.range(at:3)),"link":html.substring(with:r.range(at:4))])}
 }
+struct NativeDownloads:View{
+    @State var files=[J]()
+    @State var failure=false
+    var body:some View{
+        Section("启动器安装包"){
+            if failure {Text("暂时无法读取最新校验信息，请从官网下载。").font(.footnote)}
+            if let current=files.first{
+                item(current)
+                DisclosureGroup("历史版本"){Rows(Array(files.dropFirst())){old in item(old)}}
+            }else if !failure{ProgressView()}
+        }.task{
+            do{
+                let (data,_)=try await URLSession.shared.data(from:URL(string:origin+"/download/")!)
+                let html=String(decoding:data,as:UTF8.self) as NSString
+                let re=try NSRegularExpression(pattern:#"href="(https://github.com/NativeCraftLauncherRust/NCLR/releases/download/([^/"]+)/[^/"]+\.ipa)"(?:(?!\.ipa").)*?<code class="checksum[^"]*">(?:SHA-256: )?([a-f0-9]{64})</code>"#,options:.dotMatchesLineSeparators)
+                let matches=re.matches(in:html as String,range:NSRange(location:0,length:html.length))
+                files=matches.map{m in J(["url":html.substring(with:m.range(at:1)),"version":html.substring(with:m.range(at:2)),"hash":html.substring(with:m.range(at:3))])}
+                failure=files.isEmpty
+            }catch{failure=true}
+        }
+    }
+    @ViewBuilder func item(_ x:J)->some View{
+        VStack(alignment:.leading,spacing:6){
+            WebLink("下载 NCLR "+x.str("version")+" · IPA",x.str("url"),"arrow.down.circle")
+            Text("SHA-256  "+x.str("hash")).font(.caption2.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
+        }
+    }
+}
 struct Releases:View{
     @State var entries=read(resource("releases.json")).array
     @State var offline=false
     var body:some View{
         List{
+            NativeDownloads()
             WebLink("下载与校验 · 历史版本","/download/","arrow.down.circle")
             NavigationLink("离线安装说明"){Article(path:"/docs/")}
             if offline{Text("无法刷新，正在显示离线记录").foregroundStyle(.secondary)}

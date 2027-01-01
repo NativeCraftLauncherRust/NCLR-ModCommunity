@@ -13,7 +13,7 @@ struct PictureUpload:View {
     var body:some View{
         VStack(alignment:.leading){
             HStack{
-                if !hash.isEmpty{Artwork(hash:hash,size:48)}
+                if !hash.isEmpty{Artwork(hash:hash,size:48,authenticated:true)}
                 PhotosPicker(selection:$photo,matching:.images){Label(title,systemImage:"photo")}.disabled(busy).buttonStyle(.borderless)
                 if busy{ProgressView()}
                 if !hash.isEmpty{Spacer();Button("移除"){hash="";photo=nil}.buttonStyle(.borderless)}
@@ -28,7 +28,13 @@ struct PictureUpload:View {
                     let factor=min(1,side/max(1,max(img.size.width,img.size.height)))
                     let sz=CGSize(width:img.size.width*factor,height:img.size.height*factor)
                     let fmt=UIGraphicsImageRendererFormat();fmt.scale=1
-                    let jpeg=UIGraphicsImageRenderer(size:sz,format:fmt).jpegData(withCompressionQuality:0.84){_ in img.draw(in:CGRect(origin:.zero,size:sz))}
+                    let rendered=UIGraphicsImageRenderer(size:sz,format:fmt).image{_ in img.draw(in:CGRect(origin:.zero,size:sz))}
+                    var jpeg=Data()
+                    for q in [0.84,0.70,0.54,0.40,0.25]{
+                        jpeg=rendered.jpegData(compressionQuality:CGFloat(q)) ?? Data()
+                        if jpeg.count <= (path.hasSuffix("avatar") ? 150*1024:5*1024*1024){break}
+                    }
+                    guard !jpeg.isEmpty else{throw AppError("图片压缩失败")}
                     let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
                     try jpeg.write(to:file);defer{try? FileManager.default.removeItem(at:file)}
                     let res=try await app.request(path,"POST",upload:file,headers:["Content-Type":"image/jpeg","Content-Length":String(jpeg.count)])
@@ -142,6 +148,9 @@ struct EditProfile:View{
             Section("个人资料"){
                 TextField("昵称",text:$name);TextField("简介",text:$bio,axis:.vertical)
                 PictureUpload(title:"头像",hash:$avatar,path:"/media/avatar")
+                ForEach(["pendingAvatar","pendingBackground"],id:\.self){k in
+                    if !app.user.str(k).isEmpty{HStack{Artwork(hash:app.user.str(k));Text(k=="pendingAvatar" ? "头像审核中":"背景审核中")}}
+                }
                 PictureUpload(title:"背景",hash:$cover)
                 Toggle("隐藏主页资料与活动",isOn:$hidden)
             }

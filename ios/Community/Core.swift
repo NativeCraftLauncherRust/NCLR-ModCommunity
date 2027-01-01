@@ -48,6 +48,7 @@ let saved = support.appendingPathComponent("favourites.json")
 let records = support.appendingPathComponent("downloads.json")
 let cache = support.appendingPathComponent("catalog.json")
 let bundled = read(resource("pages.json"))
+let builtInIcons = read(resource("icons.json"))
 let categories = ["utility":"实用工具","visual":"画面","gameplay":"玩法","library":"工具库"]
 let tintBG = Color(uiColor:.secondarySystemGroupedBackground)
 let surface = Color(uiColor:.systemGroupedBackground)
@@ -85,7 +86,24 @@ final class SameOrigin:NSObject,URLSessionTaskDelegate {
         c.httpShouldSetCookies=false;c.httpCookieStorage=nil;c.urlCache=nil;c.timeoutIntervalForRequest=35;c.timeoutIntervalForResource=1800
         return URLSession(configuration:c,delegate:SameOrigin(),delegateQueue:nil)
     }()
-    init(){try? FileManager.default.createDirectory(at:support,withIntermediateDirectories:true)}
+    init(){
+        try? FileManager.default.createDirectory(at:support,withIntermediateDirectories:true)
+        #if targetEnvironment(simulator)
+        if let value=ProcessInfo.processInfo.environment["NCLR_PREVIEW_TAB"],let page=Int(value),(0...4).contains(page){tab=page}
+        #endif
+        let defaults=UserDefaults.standard
+        if !FileManager.default.fileExists(atPath:saved.path),let data=defaults.data(forKey:"favs"){
+            stars=J.decode(data).dict.values.map{J($0)}.filter{!$0.str("slug").isEmpty}
+            J(stars.map(\.raw)).save(saved)
+        }
+        if !FileManager.default.fileExists(atPath:records.path),let rows=defaults.array(forKey:"downloads"){
+            files=rows.map{J($0)}.filter{x in
+                let name=x.str("filename")
+                return name.hasSuffix(".hmod") && !name.contains("/") && x.str("sha").count==64
+            }
+            checkFiles()
+        }
+    }
     func web(_ path:String){
         guard let u=URL(string:path,relativeTo:rootURL)?.absoluteURL,u.scheme=="https" else{return}
         if u.host=="nclauncher.top" {browser=Destination(path:u.absoluteString)}
@@ -198,12 +216,28 @@ struct WebLink:View {
     var body:some View{Button{app.web(path)}label:{LabelRow(icon,name)}.buttonStyle(.borderless)}
 }
 struct Artwork:View{
-    var hash:String;var size:CGFloat=54
+    @EnvironmentObject var app:Store
+    @State var privatePreview:UIImage?
+
+    var hash:String;var size:CGFloat=54;var authenticated=false
     var body:some View {
         AsyncImage(url:hash.isEmpty ? nil:URL(string:origin+"/media/\(hash).webp")){img in
             img.resizable().scaledToFill()
-        } placeholder:{ZStack{green.opacity(0.12);Image(systemName:"shippingbox.fill").foregroundStyle(green).font(.title2)}}
+        } placeholder:{ZStack{
+            if let privatePreview{Image(uiImage:privatePreview).resizable().scaledToFill()}
+            else if !hash.isEmpty,let data=Data(base64Encoded:builtInIcons.str(hash)),let image=UIImage(data:data){Image(uiImage:image).resizable().scaledToFill()}
+            else{green.opacity(0.12);Image(systemName:"shippingbox.fill").foregroundStyle(green).font(.title2)}
+        }}
         .frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:size*0.25,style:.continuous))
+        .task(id:hash+app.user.id){
+            privatePreview=nil
+            guard app.signed,hash.range(of:"^[0-9a-f]{64}$",options:.regularExpression) != nil,
+                  let url=URL(string:origin+"/media/"+hash+".webp") else{return}
+            guard authenticated || size>=150 || hash==app.user.str("pendingAvatar") || hash==app.user.str("pendingBackground") else{return}
+            let jar=await app.cookies.allCookies().filter{$0.domain=="nclauncher.top" && $0.path=="/"}
+            var req=URLRequest(url:url);req.allHTTPHeaderFields=HTTPCookie.requestHeaderFields(with:jar)
+            if let (data,res)=try? await app.client.data(for:req),!Task.isCancelled,(res as? HTTPURLResponse)?.statusCode==200{privatePreview=UIImage(data:data)}
+        }
     }
 }
 struct ErrorText:View {

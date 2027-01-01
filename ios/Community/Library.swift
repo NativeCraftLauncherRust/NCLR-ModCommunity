@@ -17,7 +17,7 @@ extension Store{
     }
     func download(_ version:J,slug:String,name:String){
         let file=version["file"],sha=file.str("sha256"),path=file.str("url"),size=file["size"].n
-        guard path.range(of:"^/files/[a-fA-F0-9-]{36}$",options:.regularExpression) != nil,let url=URL(string:origin+path),sha.count==64,size>0 else{problem="下载地址或校验信息无效";return}
+        guard path.range(of:"^/files/[a-fA-F0-9-]{36}$",options:.regularExpression) != nil,let url=URL(string:origin+path),sha.range(of:"^[0-9a-f]{64}$",options:.regularExpression) != nil,size>0 else{problem="下载地址或校验信息无效";return}
         checkFiles()
         if files.contains(where:{$0.str("sha")==sha}) || tasks[sha] != nil {tab=2;return}
         let base=(slug+"-"+version.str("version")).replacingOccurrences(of:"[^a-zA-Z0-9_-]+",with:"-",options:.regularExpression)

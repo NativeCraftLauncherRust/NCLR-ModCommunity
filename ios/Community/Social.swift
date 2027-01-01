@@ -8,6 +8,9 @@ struct Social:View{
             Picker("社区",selection:$mode){Text(text("动态","Feed")).tag(0);Text(text("关注","Following")).tag(1);Text(text("合集","Collections")).tag(2);Text(text("推荐","Featured")).tag(3)}.pickerStyle(.segmented)
             if mode==2 {Collections()}
             else if mode==3 {
+                Loader("/collections?featured=1"){d in
+                    if !d.items.isEmpty{Text("精选合集").font(.title3.bold());Rows(d.items){c in NavigationLink(c.str("name")){CollectionDetail(id:c.id)}}}
+                }
                 Loader("/home"){d in
                     ForEach(["featured","official","newest","recent"],id:\.self){key in
                         if !d[key].array.isEmpty{Text(["featured":"精选","official":"官方","newest":"最新发布","recent":"最近更新"][key] ?? key).font(.title3.bold());ModList(mods:d[key].array)}

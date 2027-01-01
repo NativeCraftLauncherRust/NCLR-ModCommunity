@@ -54,7 +54,10 @@ struct Discover:View {
         }.navigationTitle("NCLR "+text("社区","Community")).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.topBarLeading){NavigationLink{Site()}label:{Image(systemName:"book")}}
-            ToolbarItem(placement:.topBarTrailing){Button{if app.require(){app.tab=4}}label:{Image(systemName:app.unread>0 ? "bell.badge":"bell")}}
+            ToolbarItem(placement:.topBarTrailing){
+                if app.signed{NavigationLink{Notifications()}label:{Image(systemName:app.unread>0 ? "bell.badge":"bell")}}
+                else{Button{app.login=true}label:{Image(systemName:"bell")}}
+            }
         }
         .sheet(isPresented:$showFilters){FilterSheet(filters:$filters)}
         .scrollDismissesKeyboard(.interactively)
@@ -144,6 +147,34 @@ struct ModList:View{
     let mods:[J]
     var body:some View{LazyVStack(spacing:12){Rows(mods){m in ModRow(m:m)}}}
 }
+struct DescriptionText:View{
+    let mod:J
+    @State var result=""
+    @State var busy=false
+    @EnvironmentObject var app:Store
+    @AppStorage("language") var lang="zh"
+    var body:some View{
+        let raw=mod.first("description","summary")
+        VStack(alignment:.leading,spacing:10){
+            Button(result.isEmpty ? text("翻译介绍","Translate") : text("显示原文","Original")){
+                if !result.isEmpty{result="";return}
+                Task{
+                    busy=true
+                    defer{busy=false}
+                    do{
+                        let field=mod.str("description").isEmpty ? "summary":"description"
+                        let data=try await app.request("/translations/"+mod.id+"/"+lang+"/"+field)
+                        let pairs=data["entries"].array.map{$0.strs}.filter{$0.count==2 && !$0[0].isEmpty}.sorted{$0[0].count>$1[0].count}
+                        if pairs.isEmpty{app.show("当前没有可用翻译");return}
+                        result=pairs.reduce(raw){$0.replacingOccurrences(of:$1[0],with:$1[1])}
+                    }catch{app.problem=error.localizedDescription}
+                }
+            }.disabled(busy).font(.subheadline)
+            if busy{ProgressView()}
+            Text(result.isEmpty ? raw:result).textSelection(.enabled)
+        }
+    }
+}
 struct Project:View{
     @EnvironmentObject var app:Store
     var slug:String,seed=J(),versionsFirst=false
@@ -175,7 +206,10 @@ struct Project:View{
                     actions(m)
                     Picker("内容",selection:$section){Text("介绍").tag(0);Text("版本").tag(1);Text("评论").tag(2);Text("反馈").tag(3)}.pickerStyle(.segmented)
                     if section==0{
-                        Text(m.first("description","summary")).textSelection(.enabled)
+                        DescriptionText(mod:m)
+                        Rows(d["maintainers"].array){owner in
+                            NavigationLink{Profile(username:owner.str("username"))}label:{Label(owner.first("displayName","username"),systemImage:"person.badge.key")}
+                        }
                         Rows(m["screenshots"].array){x in AsyncImage(url:URL(string:origin+"/media/"+x.s+".webp")){im in im.resizable().scaledToFit()}placeholder:{ProgressView()}}
                         LabeledContent("授权协议",value:m.str("license"))
                         LabeledContent("作者",value:m["authors"].strs.joined(separator:" · "))
@@ -191,7 +225,7 @@ struct Project:View{
             }.padding().frame(maxWidth:820,alignment:.leading)
         }.navigationTitle(seed.str("name")).navigationBarTitleDisplayMode(.inline)
         .toolbar{ShareLink(item:URL(string:origin+"/mods/project/"+escape(slug))!)}
-        .onAppear{if versionsFirst{section=1}}
+        .task(id:slug){if versionsFirst{section=1}}
         .confirmationDialog("选择的版本将保存到「资料库」，请在启动器中自行导入。",isPresented:Binding(get:{picked != nil},set:{if !$0{picked=nil}}),titleVisibility:.visible,presenting:picked){v in
             Button("下载 \(v.str("version")) · \(bytes(v["file"]["size"].n))"){app.download(v,slug:slug,name:seed.first("name","slug"))}
         }
