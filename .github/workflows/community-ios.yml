@@ -1,0 +1,68 @@
+name: Community iOS • Xcode 27
+on:
+  push:
+    branches: ['ios/nclr-community-xcode27-20270101']
+    paths: ['ios/**', '.github/workflows/community-ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: community-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify Xcode 27
+        run: |
+          set -euo pipefail
+          xcodebuild -version | tee toolchain.txt
+          grep -E '^Xcode 27(\.|$)' toolchain.txt
+          xcrun --sdk iphoneos --show-sdk-version | tee -a toolchain.txt
+          plutil -lint Info.plist NCLRCommunity.xcodeproj/project.pbxproj
+      - name: Build iOS Release
+        run: |
+          set -eo pipefail
+          xcodebuild -project NCLRCommunity.xcodeproj -target NCLRCommunity -configuration Release -sdk iphoneos ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/Release" -quiet build
+          mkdir -p Payload products
+          cp -R Release/NCLRCommunity.app Payload/
+          cp toolchain.txt products/
+          test -x Payload/NCLRCommunity.app/NCLRCommunity
+          test -f Payload/NCLRCommunity.app/Assets.car
+          test -f Payload/NCLRCommunity.app/Resources/pages.json
+          xcrun vtool -show-build Payload/NCLRCommunity.app/NCLRCommunity | tee -a products/toolchain.txt
+          ditto -c -k --keepParent Payload products/NCLR-Community-2.0.0-unsigned.ipa
+          shasum -a 256 products/*.ipa
+      - name: Launch in simulator
+        run: |
+          set -eo pipefail
+          xcrun simctl list devices available
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next((d["udid"] for _,rows in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) for d in rows if "iPhone" in d["name"]), ""))')
+          if [ -z "$ID" ]; then echo 'No installed iPhone simulator' | tee -a products/toolchain.txt; exit 0; fi
+          xcrun simctl boot "$ID" || xcrun simctl bootstatus "$ID" -b
+          xcodebuild -project NCLRCommunity.xcodeproj -target NCLRCommunity -configuration Release -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="$PWD/Simulator" -quiet build
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" Simulator/NCLRCommunity.app
+          xcrun simctl launch "$ID" top.nclauncher.community -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          sleep 9
+          xcrun simctl io "$ID" screenshot products/Home.png
+          xcrun simctl ui "$ID" appearance dark
+          sleep 2
+          xcrun simctl io "$ID" screenshot products/Dark.png
+          xcrun simctl terminate "$ID" top.nclauncher.community
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NCLR-Community-iOS
+          path: ios/products
+          if-no-files-found: warn
+          retention-days: 7
+
