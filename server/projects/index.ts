@@ -34,7 +34,7 @@ export type Project = {
   id:string; slug:string; internal_id:string; owner_id:string; name:string; summary:string; description:string; category:string;
   tags:string; license:string; icon:string|null; screenshots:string; source_url:string|null; issues_url:string|null; authors:string;
   status:string; featured:number|null; official:number; published_at:string|null; created_at:string; updated_at:string;
-  username?:string; display_name?:string; favorites?:number; download_requests?:number; transfers?:number; api?:string; platforms?:string; nclr_versions?:string;
+  username?:string; display_name?:string; favorites?:number; likes?:number; download_requests?:number; transfers?:number; api?:string; platforms?:string; nclr_versions?:string;
 }
 export type Version = {
   id:string; project_id:string; upload_id:string|null; submitter:string; version:string; name:string; changelog:string; channel:string;
@@ -42,7 +42,8 @@ export type Version = {
   hash:string; object_hash:string|null; status:string; note:string|null; published_at:string|null; created_at:string;
 }
 export const publicStatus = (status:string) => ['published','unlisted'].includes(status)
-const projectBasics = `p.*,u.username,u.display_name,
+export const projectLikes = "(SELECT count(*) FROM reactions r WHERE r.kind='project' AND r.target=p.id) likes"
+const projectBasics = `p.*,u.username,u.display_name,${projectLikes},
   (SELECT count(*) FROM favorites f WHERE f.project_id=p.id) favorites,
   (SELECT coalesce(sum(requests),0) FROM analytics a WHERE a.project_id=p.id) download_requests,
   (SELECT coalesce(sum(transfers),0) FROM analytics a WHERE a.project_id=p.id) transfers,
@@ -55,7 +56,7 @@ export function projectView(x:Project) {
     category:x.category,tags:parse<string[]>(x.tags),license:x.license,icon:x.icon,screenshots:parse<string[]>(x.screenshots),
     sourceUrl:x.source_url,issuesUrl:x.issues_url,authors:parse<string[]>(x.authors),titleAuthor:x.display_name,
     username:x.username,status:x.status,featured:x.featured,official:x.official===1,createdAt:x.created_at,updatedAt:x.updated_at,publishedAt:x.published_at,
-    favorites:x.favorites ?? 0,downloadRequests:x.download_requests ?? 0,transfers:x.transfers ?? 0,api:x.api,
+    favorites:x.favorites ?? 0,likes:x.likes ?? 0,downloadRequests:x.download_requests ?? 0,transfers:x.transfers ?? 0,api:x.api,
     platforms:x.platforms ? parse<string[]>(x.platforms) : [],nclrVersions:x.nclr_versions ? parse<string[]>(x.nclr_versions) : [],
   }
 }

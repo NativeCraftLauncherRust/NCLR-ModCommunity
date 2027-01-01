@@ -23,6 +23,8 @@ const confirm={const:true}
 const credential={...string,format:'password'}
 const newCredential={...credential,minLength:8,maxLength:256}
 const state=object({enabled:boolean})
+const reactionKind={type:'string',enum:['comment','post','project']}
+const likes={type:'integer',minimum:0}
 const project=object({slug:string,name:string,summary:string,description:string,category:string,license:string,tags:strings,screenshots:strings,
   icon:{type:['string','null']},sourceUrl:{type:['string','null']},issuesUrl:{type:['string','null']}},['slug','name','summary','description','category','license'])
 const version=object({uploadId:string,name:string,changelog:string,channel:{enum:['stable','beta','alpha']},platforms:strings,gameVersions:strings,nclrVersions:strings},['uploadId','platforms'])
@@ -56,7 +58,7 @@ const schemas={
   Error:object({error:object({code:string,message:string,requestId:string})}),
   Project:object({id:string,slug:string,internalId:string,name:string,summary:string,description:string,category:nullable,
     tags:strings,license:string,icon:nullable,screenshots:strings,sourceUrl:nullable,issuesUrl:nullable,authors:strings,username:string,
-    status:string,official:boolean,createdAt:string,updatedAt:string,publishedAt:nullable,favorites:integer,downloadRequests:integer,transfers:integer,
+    status:string,official:boolean,createdAt:string,updatedAt:string,publishedAt:nullable,favorites:integer,likes,downloadRequests:integer,transfers:integer,
     api:string,platforms:strings,nclrVersions:strings},['id','slug','internalId','name','summary','description','status','createdAt','updatedAt']),
   File:object({name:string,size:integer,sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},url:nullable}),
   Version:object({id:string,name:string,version:string,changelog:string,channel:{enum:['stable','beta','alpha']},api:string,
@@ -72,6 +74,10 @@ const schemas={
 }
 const replies:Record<string,unknown>={
   'GET /api/v1/projects':page(ref('Project')),
+  'GET /api/v1/feed':page(object({id:string,kind:string,body:nullable,createdAt:string,username:nullable,
+    displayName:nullable,avatar:nullable,projectId:nullable,slug:nullable,projectName:nullable,version:nullable,likes})),
+  'GET /api/v1/me/interactions':object({favorites:strings,following:strings,reactions:arr(object({kind:reactionKind,target:string}))}),
+  'PUT /api/v1/reactions/{kind}/{id}':object({enabled:boolean,likes}),
   'GET /api/v1/projects/{slug}':object({project:ref('Project'),maintainers:arr({type:'object'}),latestStable:{anyOf:[ref('Version'),{type:'null'}]}}),
   'GET /api/v1/projects/{slug}/versions':page(ref('Version')),
   'GET /api/v1/projects/{slug}/versions/{version}':{allOf:[
@@ -180,7 +186,9 @@ export function openapi(app:Hono<Env>) {
     const fileDownload=path.startsWith('/files/') || (r.method==='GET'&&path==='/api/v1/admin/reviews/{id}/download')
     const tags=path.startsWith('/api/auth/')?'Authentication':path.includes('/admin/')?'Administration':path.includes('/workspace/')?'Creator workspace':
       path.startsWith('/api/v1/launcher/rooms')?'Multiplayer':path.startsWith('/files')?'Files':'Community'
-    const parameters:unknown[]=[...path.matchAll(/\{(\w+)\}/g)].map(x=>({name:x[1],in:'path',required:true,schema:string}))
+    const parameters:unknown[]=[...path.matchAll(/\{(\w+)\}/g)].map(x=>({
+      name:x[1],in:'path',required:true,schema:path==='/api/v1/reactions/{kind}/{id}' && x[1]==='kind' ? reactionKind : string,
+    }))
     if (avatar) parameters.push({name:'Content-Type',in:'header',required:true,schema:{enum:['image/jpeg','image/png','image/webp']}})
     for (const q of queries[path]??[]) parameters.push({name:q,in:'query',schema:string})
     if (r.method==='GET'&&(paging.includes(path.slice(7))||path==='/api/v1/launcher/rooms'))

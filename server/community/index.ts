@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { all,audit,feature,id,notify,now,one,parse,run,transaction,type Row } from '../database/index.ts'
 import { body,cached,enabled,fail,found,page,paged,permits,requireSession,router,throttle,type C } from '../http.ts'
-import { canEdit,filterProjects,projectView,visible,type Project } from '../projects/index.ts'
+import { canEdit,filterProjects,projectLikes,projectView,visible,type Project } from '../projects/index.ts'
 
 export const community=router()
 type PublicUser={id:string;username:string;displayName:string;bio:string;avatar:string|null;background:string|null;private:number;createdAt:string}
@@ -25,9 +25,7 @@ community.get('/users/:username',c=>{
   const {id:_, ...view}=u
   return cached(c,{...view,developer:!!one("SELECT 1 FROM roles WHERE user_id=? AND role='creator'",u.id),followers,following,projectCount:one<{count:number}>("SELECT count(*) count FROM projects WHERE owner_id=? AND status='published'",u.id)?.count ?? 0,projects:filterProjects(c,{owner:u.id,unbounded:true}).items,
     collections:all('SELECT id,name,description,cover FROM collections WHERE user_id=? AND public=1 ORDER BY created_at DESC LIMIT 12',u.id),
-    activity:all(`SELECT f.id,f.kind,f.body,f.created_at AS createdAt FROM posts f LEFT JOIN projects p ON p.id=f.project_id
-      LEFT JOIN versions v ON v.id=f.version_id WHERE f.user_id=? AND f.status='visible' AND (f.project_id IS NULL OR p.status='published')
-      AND (f.version_id IS NULL OR v.status='published') AND (f.kind IN ('release','version','admin') OR ?=1) ORDER BY f.created_at DESC LIMIT 15`,u.id,+feature('posts'))})
+    activity:all(postQuery+' WHERE f.user_id=? AND '+postVisible+' ORDER BY f.created_at DESC,f.id LIMIT 15',u.id,+feature('posts'))})
 })
 type DeveloperApplication={id:string;status:string;motivation:string;experience:string;plan:string;decision_note:string|null;created_at:string;reviewed_at:string|null}
 const developerApplication=(row:DeveloperApplication|undefined)=>row&&({id:row.id,status:row.status,motivation:row.motivation,experience:row.experience,plan:row.plan,note:row.decision_note,createdAt:row.created_at,reviewedAt:row.reviewed_at})
@@ -91,7 +89,7 @@ community.put('/projects/:slug/favorite',async c=>{
 })
 community.get('/me/library',c=>{
   const s=requireSession(c),p=page(c)
-  const projects=all<Project>(`SELECT p.*,u.username,u.display_name FROM favorites f JOIN projects p ON p.id=f.project_id JOIN users u ON u.id=p.owner_id
+  const projects=all<Project>(`SELECT p.*,u.username,u.display_name,${projectLikes} FROM favorites f JOIN projects p ON p.id=f.project_id JOIN users u ON u.id=p.owner_id
     WHERE f.user_id=? AND p.status IN ('published','unlisted') ORDER BY f.created_at DESC,p.id LIMIT ? OFFSET ?`,s.user_id,p.limit+1,p.offset)
   return c.json({...paged(projects.map(projectView),p),collections:all('SELECT id,name,description,cover,public FROM collections WHERE user_id=? ORDER BY created_at DESC LIMIT 100',s.user_id)})
 })
@@ -122,7 +120,7 @@ community.post('/collections',async c=>{
 community.get('/collections/:id',c=>{
   const x=getCollection(c),p=page(c)
   const visibleStatus=c.get('session')?.user_id===x.user_id && !x.public ? "('published','unlisted')" : "('published')"
-  const rows=all<Project>(`SELECT p.*,u.username,u.display_name FROM collection_items i JOIN projects p ON p.id=i.project_id JOIN users u ON u.id=p.owner_id
+  const rows=all<Project>(`SELECT p.*,u.username,u.display_name,${projectLikes} FROM collection_items i JOIN projects p ON p.id=i.project_id JOIN users u ON u.id=p.owner_id
     WHERE i.collection_id=? AND p.status IN ${visibleStatus} ORDER BY i.created_at DESC,p.id LIMIT ? OFFSET ?`,x.id,p.limit+1,p.offset)
   return c.json({ id:x.id,name:x.name,description:x.description,cover:x.cover,public:!!x.public,username:x.username,
     ...paged(rows.map(projectView),p) })
@@ -149,7 +147,8 @@ community.put('/collections/:id/projects/:slug',async c=>{
   }
   return c.body(null,204)
 })
-const postQuery=`SELECT f.id,f.kind,f.body,f.created_at AS createdAt,u.username,u.display_name AS displayName,p.slug,p.name AS projectName,v.version,
+const postQuery=`SELECT f.id,f.kind,f.body,f.created_at AS createdAt,u.username,u.display_name AS displayName,
+  CASE WHEN u.private=0 THEN u.avatar END avatar,p.id AS projectId,p.slug,p.name AS projectName,v.version,
   (SELECT count(*) FROM reactions r WHERE r.kind='post' AND r.target=f.id) likes
   FROM posts f LEFT JOIN users u ON u.id=f.user_id LEFT JOIN projects p ON p.id=f.project_id LEFT JOIN versions v ON v.id=f.version_id`
 const postVisible=`f.status='visible' AND (u.id IS NULL OR u.disabled=0) AND (f.project_id IS NULL OR p.status='published')
@@ -225,14 +224,17 @@ community.delete('/comments/:id',c=>{
   return c.body(null,204)
 })
 community.put('/reactions/:kind/:id',async c=>{
-  const s=requireSession(c),kind=pick(c,'kind'),key=pick(c,'id'),x=await body(c,state)
+  const s=requireSession(c),kind=pick(c,'kind'),x=await body(c,state)
+  let key=pick(c,'id')
   throttle('reaction',s.user_id,100,3600)
   if (kind==='comment') {enabled('comments');readComment(c,key)}
   else if (kind==='post') getPost(key)
+  else if (kind==='project') key=visible(c,key).id
   else fail(422,'invalid_target','Unsupported reaction target.')
   if (x.enabled) run('INSERT INTO reactions VALUES(?,?,?) ON CONFLICT DO NOTHING',s.user_id,kind,key)
   else run('DELETE FROM reactions WHERE user_id=? AND kind=? AND target=?',s.user_id,kind,key)
-  return c.json(x)
+  const likes=one<{count:number}>('SELECT count(*) count FROM reactions WHERE kind=? AND target=?',kind,key)!.count
+  return c.json({enabled:x.enabled,likes})
 })
 community.get('/me/interactions',c=>{
   const s=requireSession(c)
