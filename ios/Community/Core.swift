@@ -107,6 +107,15 @@ final class SameOrigin: NSObject, URLSessionTaskDelegate {
   @Published var session = J()
   @Published var interactions = J()
   @Published var caps = J()
+  @Published var taxonomy = J()
+  var categoryLabels: [String: String] {
+    var labels = categories
+    for row in taxonomy.items {
+      let value = text(row.first("nameZh", "name"), row.str("name"))
+      if !value.isEmpty && !row.id.isEmpty { labels[row.id] = value }
+    }
+    return labels
+  }
   @Published var stars = read(saved).array
   @Published var files = read(records).array.filter {
     FileManager.default.fileExists(atPath: docs.appendingPathComponent($0.str("filename")).path)
@@ -204,6 +213,9 @@ final class SameOrigin: NSObject, URLSessionTaskDelegate {
           || path.hasPrefix("/reactions/")
         {
           await refresh()
+        }
+        if path.hasPrefix("/admin/taxonomy/"), let fresh = try? await request("/categories") {
+          taxonomy = fresh
         }
         revision += 1
         show(message)

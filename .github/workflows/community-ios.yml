@@ -7,9 +7,25 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: community-ios-${{ github.ref }}
+  group: native-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  compatibility:
+    name: iOS 17 compatibility preflight (no packaging)
+    runs-on: macos-26
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Typecheck release and simulator tests
+        run: |
+          set -eo pipefail
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck -whole-module-optimization -swift-version 5 Community/*.swift
+          xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios17.0-simulator -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -typecheck -whole-module-optimization -swift-version 5 -D NCLR_CHECKS Community/*.swift Tests/DeviceChecks.swift
   api:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -31,6 +47,7 @@ jobs:
           node accounts.mjs | tee ../previews/accounts.log
           node expanded.mjs | tee ../previews/community.log
           node publishing.mjs | tee ../previews/publishing.log
+          node more.mjs | tee ../previews/more.log
   ios:
     runs-on: xcode-27
     timeout-minutes: 34

@@ -61,21 +61,32 @@ struct AdminSection: View {
         ConfirmAction(label: "生成注册表", path: "/admin/jobs", fields: ["kind": "registry"])
         ConfirmAction(label: "检查完整性", path: "/admin/jobs", fields: ["kind": "integrity"])
       }
-      if reviews.contains(key) || key == "launcher-notices" {
+      if !["overview", "health", "taxonomy", "storage"].contains(key) {
         TextField("按状态筛选", text: $status).textInputAutocapitalization(.never)
           .autocorrectionDisabled()
       }
       Loader(path) { d in
         if key == "overview" {
           Metrics(data: d["metrics"])
+          ForEach(["worker", "backup", "integrity"], id: \.self) { k in
+            LabeledContent(
+              ["worker": "后台心跳", "backup": "备份验证", "integrity": "完整性检查"][k] ?? k,
+              value: d.str(k).isEmpty ? "暂无记录" : d.str(k))
+          }
           ForEach(["free", "reserve", "objectLimit", "stageLimit"], id: \.self) { k in
-            LabeledContent(k, value: bytes(d[k].n))
+            LabeledContent(
+              ["free": "剩余容量", "reserve": "保留容量", "objectLimit": "发布上限", "stageLimit": "暂存上限"][k]
+                ?? k, value: bytes(d[k].n))
           }
           if app.admin {
             ForEach(d["features"].dict.keys.sorted(), id: \.self) { k in
               let enabled = d["features"][k].flag
               ConfirmAction(
-                label: (enabled ? "停用 " : "启用 ") + k, path: "/admin/features", method: "PATCH",
+                label: (enabled ? "停用 " : "启用 ")
+                  + ([
+                    "registration": "注册", "comments": "评论", "posts": "动态", "feedback": "反馈",
+                    "maintenance": "维护模式",
+                  ][k] ?? k), path: "/admin/features", method: "PATCH",
                 fields: ["key": k, "enabled": !enabled])
             }
           }

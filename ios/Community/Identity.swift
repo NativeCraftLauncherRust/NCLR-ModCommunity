@@ -25,7 +25,8 @@ struct AuthForm: View {
   @State private var busy = false
   @State private var codes = [String]()
   @State private var verify = false
-  @State private var sent = false
+  @State private var sentAt: Date?
+  @State private var deliveryFailed = false
   @State private var agreed = false
   @State private var oauth = GitHubAuthorization()
   @FocusState private var focused: Field?
@@ -62,7 +63,8 @@ struct AuthForm: View {
         }
       } else if verify {
         VerifyEmail(
-          address: app.user.str("email"), sentAt: sent ? Date() : nil, onDone: { dismiss() })
+          address: app.user.str("email"), sentAt: sentAt, deliveryFailed: deliveryFailed,
+          onDone: { dismiss() })
       } else {
         ScrollView {
           VStack(alignment: .leading, spacing: 20) {
@@ -197,7 +199,8 @@ struct AuthForm: View {
       }
       if mode == 1 {
         let result = try await app.register(username, password, address)
-        sent = result["emailVerificationSent"].flag
+        deliveryFailed = !result["emailVerificationSent"].flag
+        sentAt = deliveryFailed ? nil : Date()
         let backup = result["recoveryCodes"].strs
         do { try await app.loginWithPassword(username, password) } catch {
           self.error = "注册成功，保存恢复码后请重新登录。" + error.localizedDescription
@@ -232,6 +235,7 @@ struct VerifyEmail: View {
   @Environment(\.dismiss) private var dismiss
   @State var address: String
   @State var sentAt: Date?
+  var deliveryFailed = false
   var onDone: (() -> Void)? = nil
   @State private var code = ""
   @State private var error = ""
@@ -272,6 +276,8 @@ struct VerifyEmail: View {
               .font(.footnote)
             Text("发送时间 \(sentAt.formatted(date:.omitted,time:.shortened))").font(.caption)
               .foregroundStyle(.secondary)
+          } else if deliveryFailed && sentAt == nil {
+            Text("注册已完成，但邮件服务没有成功发出验证码。请点上方按钮重新发送。").font(.footnote).foregroundStyle(.orange)
           } else if !app.user["emailVerified"].flag {
             Text("已有邮件可直接填码，未收到可点发送验证码。").font(.footnote).foregroundStyle(.secondary)
           }

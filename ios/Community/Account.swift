@@ -406,6 +406,15 @@ struct EditProfile: View {
     }
   }
 }
+let notificationNames = [
+  "published": "发布成功", "version_update": "有新版本", "review_result": "审核结果",
+  "version_revoked": "版本已撤销",
+  "comment_reply": "收到回复", "new_follower": "有人关注了你", "feedback_result": "反馈进展",
+  "feedback_received": "新反馈",
+  "developer_application_received": "开发者申请", "developer_application_result": "开发者申请结果",
+  "profile_image_submitted": "资料图片待审核",
+  "profile_image_result": "资料图片审核结果", "announcement": "社区公告", "review_pending": "待审核项目",
+]
 struct Notifications: View {
   @EnvironmentObject var app: Store
   var body: some View {
@@ -416,9 +425,17 @@ struct Notifications: View {
         Rows(d.items) { n in
           let x = n["data"]
           VStack(alignment: .leading, spacing: 6) {
-            Text(n.str("kind") + " · " + String(n.str("createdAt").prefix(10))).font(.caption)
+            HStack {
+              if !n["readAt"].exists { Circle().fill(green).frame(width: 7, height: 7) }
+              Text(notificationNames[n.str("kind")] ?? n.str("kind")).font(.subheadline.bold())
+              Spacer()
+              Text(String(n.str("createdAt").prefix(10))).font(.caption).foregroundStyle(.secondary)
+            }
             Text(
-              ["username", "project", "version", "message", "note", "reason", "status"].map {
+              [
+                "title", "username", "project", "version", "message", "note", "reason", "status",
+                "body",
+              ].map {
                 x.str($0)
               }.filter { !$0.isEmpty }.joined(separator: " · "))
             if !x.str("project").isEmpty {

@@ -230,6 +230,7 @@ struct Banner: View {
   }
 }
 struct FilterSheet: View {
+  @EnvironmentObject var app: Store
   @Binding var filters: [String: String]
   @Environment(\.dismiss) var dismiss
   @State var draft = [String: String]()
@@ -241,7 +242,9 @@ struct FilterSheet: View {
           selection: Binding(get: { draft["category"] ?? "" }, set: { draft["category"] = $0 })
         ) {
           Text("全部").tag("")
-          ForEach(categories.keys.sorted(), id: \.self) { k in Text(categories[k] ?? k).tag(k) }
+          ForEach(app.categoryLabels.keys.sorted(), id: \.self) { k in
+            Text(app.categoryLabels[k] ?? k).tag(k)
+          }
         }
         Picker(
           "平台",
@@ -292,7 +295,7 @@ struct ModRow: View {
             Text(m.first("titleAuthor", "username")).font(.caption).foregroundStyle(.secondary)
               .lineLimit(1)
             HStack(spacing: 6) {
-              Text(categories[m.str("category")] ?? m.str("category"))
+              Text(app.categoryLabels[m.str("category")] ?? m.str("category"))
               Label(m["transfers"].n.formatted(), systemImage: "arrow.down.to.line")
             }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
           }.frame(maxWidth: .infinity, alignment: .leading)
@@ -490,6 +493,20 @@ struct Project: View {
       }
     }.font(.subheadline)
   }
+  func openVersion(_ v: J) async {
+    do {
+      let selected = try await app.request(path + "/versions/" + escape(v.str("version")))
+      guard let u = URL(string: selected.str("appUrl")), u.scheme == "nclr", u.host == "mods",
+        u.path == "/" + selected.str("projectId"), selected.id == v.id,
+        selected.str("slug") == slug,
+        URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
+          $0.name == "version"
+        })?.value == v.str("version")
+      else { throw AppError("该版本暂时不能直接打开，请下载后从文件导入。") }
+      let ok = await UIApplication.shared.open(u, options: [:])
+      if !ok { app.problem = "未找到支持此链接的 NCLR 启动器。也可以下载文件后手动导入。" }
+    } catch { app.problem = error.localizedDescription }
+  }
   @ViewBuilder var versions: some View {
     DisclosureGroup("版本筛选") {
       Picker("通道", selection: $channel) {
@@ -548,6 +565,7 @@ struct Project: View {
               }
             }
           }
+          Button("用 NCLR 打开此版本") { Task { await openVersion(v) } }.font(.callout)
           NavigationLink("举报此版本") { Report(kind: "version", target: v.id) }.font(.caption)
         }.panel()
       }

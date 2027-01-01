@@ -81,16 +81,19 @@ struct Metrics: View {
 struct Manage: View {
   @EnvironmentObject var app: Store
   let slug: String
+  @State private var renamed = ""
   @State var member = ""
   @State var archive = ""
   @State var visibility = ""
   @State var confirm = false
   var body: some View {
-    let path = "/workspace/projects/" + escape(slug)
+    let path = "/workspace/projects/" + escape(renamed.isEmpty ? slug : renamed)
     List {
       Loader(path) { d in
         Section {
-          NavigationLink("编辑项目信息") { Publish(original: d["project"], editing: true) }
+          NavigationLink("编辑项目信息") {
+            Publish(original: d["project"], editing: true, onRename: { renamed = $0 })
+          }
           NavigationLink("发布新版本") { Publish(original: d["project"]) }
           NavigationLink("发布令牌") { Tokens(path: path + "/publish-tokens") }
 
@@ -145,7 +148,7 @@ struct Manage: View {
           }
         }
       }
-    }.navigationTitle(slug).confirmationDialog(
+    }.navigationTitle(renamed.isEmpty ? slug : renamed).confirmationDialog(
       "确认 \(visibility)？", isPresented: $confirm, titleVisibility: .visible
     ) {
       Button("确认") {
@@ -228,6 +231,7 @@ struct Publish: View {
   @State var upload = J()
   @State var error = ""
   @State var confirm = false
+  var onRename: ((String) -> Void)? = nil
   @State var draft = false
   @State var initialized = false
   @State var selected: URL?
@@ -303,7 +307,9 @@ struct Publish: View {
       TextField("摘要", text: $summary, axis: .vertical)
       TextField("项目说明", text: $descriptionText, axis: .vertical).lineLimit(4...16)
       Picker("分类", selection: $category) {
-        ForEach(categories.keys.sorted(), id: \.self) { k in Text(categories[k]!).tag(k) }
+        ForEach(app.categoryLabels.keys.sorted(), id: \.self) { k in
+          Text(app.categoryLabels[k] ?? k).tag(k)
+        }
       }
       TextField("授权协议", text: $license)
       TextField("标签，逗号分隔", text: $tags)
@@ -443,6 +449,7 @@ struct Publish: View {
     do {
       _ = try await app.request(path, editing ? "PATCH" : "POST", payload)
       app.revision += 1
+      if editing { onRename?(slug.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
       app.show("提交成功")
       dismiss()
     } catch { self.error = error.localizedDescription }

@@ -1,13 +1,8 @@
 import AuthenticationServices
-
 import CryptoKit
-
 import Foundation
-
 import Security
-
 import SwiftUI
-
 import UIKit
 
 // GitHub owns the authorization screen. No credentials are collected by the app.

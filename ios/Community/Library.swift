@@ -1,7 +1,5 @@
 import CryptoKit
-
 import Foundation
-
 import SwiftUI
 
 func verified(_ url: URL, hash: String, count: Int) async throws {

@@ -19,16 +19,18 @@ func releaseList() async throws -> [J] {
 struct NativeDownloads: View {
   @State var files = [J]()
   @State var failure = false
+  @State var attempt = 0
   var body: some View {
     Section("启动器安装包") {
-      if failure { Text("暂时无法读取最新校验信息，请从官网下载。").font(.footnote) }
+      if failure { Button("未能获取安装包校验信息，轻点重试") { attempt += 1 }.font(.footnote) }
       if let current = files.first {
         item(current)
         DisclosureGroup("历史版本") { Rows(Array(files.dropFirst())) { old in item(old) } }
       } else if !failure {
         ProgressView()
       }
-    }.task {
+    }.task(id: attempt) {
+      failure = false
       do {
         let (data, _) = try await URLSession.shared.data(from: URL(string: origin + "/download/")!)
         let html = String(decoding: data, as: UTF8.self) as NSString
@@ -177,7 +179,14 @@ struct Article: View {
           let kind = b.str("kind")
           let u = b.str("url")
           if kind == "link" {
-            if bundled[u].exists && u != key {
+            if [
+              "/download/", "/changelog/", "/feedback/", "/support/", "/en/download/",
+              "/en/changelog/", "/en/feedback/", "/en/support/",
+            ].contains(u) {
+              DestinationLink(s, u)
+            } else if u.hasPrefix(repo + "/releases/download/") && u.hasSuffix(".ipa") {
+              NavigationLink(s) { Releases() }
+            } else if bundled[u].exists && u != key {
               NavigationLink(s) { Article(path: u.hasPrefix("/en/") ? String(u.dropFirst(3)) : u) }
             } else if u.hasPrefix("/media/") {
               Button(s) {

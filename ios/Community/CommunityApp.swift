@@ -64,8 +64,10 @@ struct NCLRCommunity: App {
           }
         #endif
         async let capabilities = app.request("/capabilities")
+        async let taxonomy = app.request("/categories")
         await app.refresh()
         if let result = try? await capabilities { app.caps = result }
+        if let groups = try? await taxonomy { app.taxonomy = groups }
       }
       .onChange(of: scene) { _, s in
         if s == .active {
