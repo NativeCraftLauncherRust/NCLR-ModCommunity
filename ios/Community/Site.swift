@@ -111,7 +111,7 @@ struct Notices:View{
         if items.isEmpty{Text("暂无公告")}
         Rows(items){n in VStack(alignment:.leading,spacing:10){
             Text(n.str("title")).font(.headline);Text(n.str("body"))
-            if !n.str("actionUrl").isEmpty{WebLink(n.str("actionLabel"),n.str("actionUrl"))}
+            if !n["action"].str("url").isEmpty{WebLink(n["action"].str("label"),n["action"].str("url"))}
             Rows(n["images"].array){img in AsyncImage(url:URL(string:img.str("url"),relativeTo:rootURL)){i in i.resizable().scaledToFit()}placeholder:{ProgressView()}}
         }}
     }}.navigationTitle("启动器公告")}
