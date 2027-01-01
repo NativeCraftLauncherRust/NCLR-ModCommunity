@@ -7,7 +7,9 @@ struct PictureUpload:View {
     let title:String
     @Binding var hash:String
     var path="/media"
-    @State var photo:PhotosPickerItem?,busy=false,error=""
+    @State var photo:PhotosPickerItem?
+    @State var busy=false
+    @State var error=""
     var body:some View{
         VStack(alignment:.leading){
             HStack{
@@ -79,7 +81,15 @@ struct Account:View {
 struct AuthForm:View{
     @EnvironmentObject var app:Store
     @Environment(\.dismiss) var dismiss
-    @State var mode=0,name="",password="",email="",code="",error="",busy=false,codes=[String](),success=""
+    @State var mode=0
+    @State var name=""
+    @State var password=""
+    @State var email=""
+    @State var code=""
+    @State var error=""
+    @State var busy=false
+    @State var codes=[String]()
+    @State var success=""
     @State var browser:Destination?
     var body:some View{
         Form{
@@ -120,7 +130,12 @@ struct AuthForm:View{
 struct EditProfile:View{
     @EnvironmentObject var app:Store
     @Environment(\.dismiss) var dismiss
-    @State var name="",bio="",avatar="",cover="",hidden=false,prefs=[String:Bool]()
+    @State var name=""
+    @State var bio=""
+    @State var avatar=""
+    @State var cover=""
+    @State var hidden=false
+    @State var prefs=[String:Bool]()
     let options=["review_result":"审核结果","published":"发布成功","version_update":"版本更新","comment_reply":"评论回复","new_follower":"新关注者","feedback_result":"反馈结果","feedback_received":"新反馈","version_revoked":"版本撤销"]
     var body:some View{
         Form{
@@ -145,7 +160,13 @@ struct EditProfile:View{
 }
 struct Security:View{
     @EnvironmentObject var app:Store
-    @State var email="",code="",password="",current="",codes=[String](),error="",close=""
+    @State var email=""
+    @State var code=""
+    @State var password=""
+    @State var current=""
+    @State var codes=[String]()
+    @State var error=""
+    @State var close=""
     @Environment(\.dismiss) var dismiss
     var body:some View{
         Form{

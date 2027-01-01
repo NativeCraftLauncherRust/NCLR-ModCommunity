@@ -56,12 +56,20 @@ final class SameOrigin:NSObject,URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void){completionHandler(nil)}
 }
 @MainActor final class Store:ObservableObject {
-    @Published var session=J(), interactions=J(),caps=J()
+    @Published var session=J()
+    @Published var interactions=J()
+    @Published var caps=J()
     @Published var stars=read(saved).array
     @Published var files=read(records).array.filter{FileManager.default.fileExists(atPath:docs.appendingPathComponent($0.str("filename")).path)}
-    @Published var progress:[String:Double]=[:], pending:[String:J]=[:]
-    @Published var browser:Destination?,share:ShareItem?,problem:String?,notice:String?
-    @Published var revision=0,unread=0,tab=0
+    @Published var progress:[String:Double]=[:]
+    @Published var pending:[String:J]=[:]
+    @Published var browser:Destination?
+    @Published var share:ShareItem?
+    @Published var problem:String?
+    @Published var notice:String?
+    @Published var revision=0
+    @Published var unread=0
+    @Published var tab=0
     @Published var login=false
     var tasks:[String:Task<Void,Never>]=[:]
     var observer:Task<Void,Never>?
@@ -101,7 +109,8 @@ final class SameOrigin:NSObject,URLSessionTaskDelegate {
             if let body { req.httpBody=try JSONSerialization.data(withJSONObject:body);req.setValue("application/json",forHTTPHeaderField:"Content-Type") }
         }
         for (k,v) in headers{req.setValue(v,forHTTPHeaderField:k)}
-        let data:Data,response:URLResponse
+        let data:Data
+        let response:URLResponse
         if let upload { (data,response)=try await client.upload(for:req,fromFile:upload) }
         else {(data,response)=try await client.data(for:req)}
         guard let http=response as? HTTPURLResponse else {throw AppError("服务器响应无效")}
@@ -152,7 +161,10 @@ struct Rows<Content:View>:View{
 struct Loader<Content:View>:View{
     @EnvironmentObject var app:Store
     var path:String;var content:(J)->Content
-    @State private var data=J(),error="",loading=false,version=0
+    @State private var data=J()
+    @State private var error=""
+    @State private var loading=false
+    @State private var version=0
     init(_ path:String,@ViewBuilder content:@escaping(J)->Content){self.path=path;self.content=content}
     var body:some View {
         Group {

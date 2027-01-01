@@ -2,8 +2,16 @@ import SwiftUI
 
 struct Discover:View {
     @EnvironmentObject var app:Store
-    @State var q="",sort="trending",filters:[String:String]=[:],showFilters=false
-    @State var data=J(),home=J(),busy=false,problem="",grid=false,offset=0
+    @State var q=""
+    @State var sort="trending"
+    @State var filters:[String:String]=[:]
+    @State var showFilters=false
+    @State var data=J()
+    @State var home=J()
+    @State var busy=false
+    @State var problem=""
+    @State var grid=false
+    @State var offset=0
     @State var release=read(resource("releases.json")).array.first?.str("version") ?? "NCLR"
     @FocusState var focused:Bool
     let picks=[("trending","热门","Trending"),("updated","更新","Updated"),("official","官方","Official"),("downloads","下载","Popular"),("favorites","收藏","Saved"),("new","最新","New"),("relevance","相关","Relevant")]
@@ -139,7 +147,12 @@ struct ModList:View{
 struct Project:View{
     @EnvironmentObject var app:Store
     var slug:String,seed=J(),versionsFirst=false
-    @State var section=0,channel="",api="",platform="",nclr="",game=""
+    @State var section=0
+    @State var channel=""
+    @State var api=""
+    @State var platform=""
+    @State var nclr=""
+    @State var game=""
     @State var picked:J?
     var path:String{"/projects/"+escape(slug)}
     var body:some View{

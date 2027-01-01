@@ -60,7 +60,9 @@ final class ProgressSink:NSObject,URLSessionDownloadDelegate,@unchecked Sendable
 }
 struct Library:View{
     @EnvironmentObject var app:Store
-    @State var segment=0,updates=[J](),deleting:J?
+    @State var segment=0
+    @State var updates=[J]()
+    @State var deleting:J?
     var body:some View{
         ScrollView{
             VStack(alignment:.leading,spacing:16){

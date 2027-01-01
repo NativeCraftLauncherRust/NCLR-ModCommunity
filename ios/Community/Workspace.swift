@@ -4,7 +4,9 @@ import CryptoKit
 
 struct Developer:View{
     @EnvironmentObject var app:Store
-    @State var why="",experience="",plan=""
+    @State var why=""
+    @State var experience=""
+    @State var plan=""
     var body:some View{
         Form{
             Loader("/developers/me"){d in
@@ -41,7 +43,10 @@ struct Metrics:View{
 struct Manage:View{
     @EnvironmentObject var app:Store
     let slug:String
-    @State var member="",archive="",visibility="",confirm=false
+    @State var member=""
+    @State var archive=""
+    @State var visibility=""
+    @State var confirm=false
     var body:some View{
         let path="/workspace/projects/"+escape(slug)
         List{
@@ -84,7 +89,9 @@ struct Manage:View{
 struct Tokens:View{
     @EnvironmentObject var app:Store
     let path:String
-    @State var label="",token="",remove=""
+    @State var label=""
+    @State var token=""
+    @State var remove=""
     var body:some View{
         Form{
             TextField("令牌名称",text:$label)
@@ -99,10 +106,34 @@ struct Publish:View{
     @EnvironmentObject var app:Store
     @Environment(\.dismiss) var dismiss
     var original=J(),editing=false
-    @State var slug="",name="",summary="",descriptionText="",category="utility",license="",tags="",source="",issues="",icon="",shot="",screens=[String]()
-    @State var channel="stable",changelog="",platforms:Set<String>=["ios","ipados"],games="",versions="",official=false
-    @State var choose=false,busy=false,upload=J(),error="",confirm=false,draft=false,initialized=false
-    @State var selected:URL?,key=UUID().uuidString,job:Task<Void,Never>?
+    @State var slug=""
+    @State var name=""
+    @State var summary=""
+    @State var descriptionText=""
+    @State var category="utility"
+    @State var license=""
+    @State var tags=""
+    @State var source=""
+    @State var issues=""
+    @State var icon=""
+    @State var shot=""
+    @State var screens=[String]()
+    @State var channel="stable"
+    @State var changelog=""
+    @State var platforms:Set<String>=["ios","ipados"]
+    @State var games=""
+    @State var versions=""
+    @State var official=false
+    @State var choose=false
+    @State var busy=false
+    @State var upload=J()
+    @State var error=""
+    @State var confirm=false
+    @State var draft=false
+    @State var initialized=false
+    @State var selected:URL?
+    @State var key=UUID().uuidString
+    @State var job:Task<Void,Never>?
     var creating:Bool{!original.exists}
     var body:some View{
         Form{

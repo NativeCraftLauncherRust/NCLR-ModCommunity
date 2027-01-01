@@ -9,7 +9,8 @@ func releaseList() async throws -> [J]{
     return matches.map{r in J(["date":html.substring(with:r.range(at:1)),"version":html.substring(with:r.range(at:2)),"body":html.substring(with:r.range(at:3)),"link":html.substring(with:r.range(at:4))])}
 }
 struct Releases:View{
-    @State var entries=read(resource("releases.json")).array,offline=false
+    @State var entries=read(resource("releases.json")).array
+    @State var offline=false
     var body:some View{
         List{
             WebLink("下载与校验 · 历史版本","/download/","arrow.down.circle")
@@ -86,7 +87,10 @@ struct Article:View{
     }
 }
 struct Supporters:View{
-    @State var list=[J](),more=true,error="",busy=false
+    @State var list=[J]()
+    @State var more=true
+    @State var error=""
+    @State var busy=false
     var body:some View{
         List{
             WebLink("前往爱发电","https://afdian.com/a/nclauncher","heart")

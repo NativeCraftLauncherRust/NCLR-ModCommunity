@@ -67,7 +67,9 @@ struct Reaction:View{
 struct Compose:View{
     @EnvironmentObject var app:Store
     @Environment(\.dismiss) var dismiss
-    @State var kind="share",message="",slug=""
+    @State var kind="share"
+    @State var message=""
+    @State var slug=""
     var body:some View{
         Form{
             Picker("类型",selection:$kind){Text("分享").tag("share");if app.creator{Text("开发动态").tag("development");Text("公告").tag("announcement")};if app.admin{Text("站务").tag("admin")}}
@@ -83,7 +85,11 @@ struct Compose:View{
 struct Conversation:View{
     @EnvironmentObject var app:Store
     var path:String
-    @State var message="",mode="",target="",name="",removing=""
+    @State var message=""
+    @State var mode=""
+    @State var target=""
+    @State var name=""
+    @State var removing=""
     var body:some View{
         VStack(alignment:.leading,spacing:14){
             if !mode.isEmpty{HStack{Text((mode=="edit" ? "编辑 ":"回复 ")+name);Button("取消"){reset()}}}
@@ -135,7 +141,8 @@ struct Report:View{
 struct Feedback:View{
     @EnvironmentObject var app:Store
     var path:String
-    @State var bodyText="",category="bug"
+    @State var bodyText=""
+    @State var category="bug"
     var body:some View{
         if !app.signed{Button("登录后反馈"){app.login=true}}
         else{
@@ -149,7 +156,8 @@ struct Feedback:View{
 struct FeedbackThread:View{
     @EnvironmentObject var app:Store
     let item:J
-    @State var msg="",status=""
+    @State var msg=""
+    @State var status=""
     var body:some View{
         let path="/feedback/"+item.id
         List{
@@ -208,7 +216,10 @@ struct CollectionEditor:View{
     @EnvironmentObject var app:Store
     @Environment(\.dismiss) var dismiss
     var item=J()
-    @State var name="",desc="",visible=true,cover=""
+    @State var name=""
+    @State var desc=""
+    @State var visible=true
+    @State var cover=""
     var body:some View{
         Form{
             TextField("合集名称",text:$name);TextField("介绍",text:$desc,axis:.vertical);Toggle("公开",isOn:$visible)
@@ -225,7 +236,8 @@ struct CollectionDetail:View{
     @EnvironmentObject var app:Store
     @Environment(\.dismiss) var dismiss
     let id:String
-    @State var slug="",deleting=false
+    @State var slug=""
+    @State var deleting=false
     var body:some View{
         let path="/collections/"+id
         ScrollView{VStack(alignment:.leading,spacing:14){

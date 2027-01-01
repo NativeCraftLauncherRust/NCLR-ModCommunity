@@ -31,7 +31,8 @@ struct ConfirmAction:View{
 struct AdminSection:View{
     @EnvironmentObject var app:Store
     var key:String,title:String
-    @State var q="",status=""
+    @State var q=""
+    @State var status=""
     var path:String{endpoint(key=="taxonomy" ? "/categories":"/admin/"+key,["q":q,"status":status])}
     var body:some View{
         List{
@@ -69,7 +70,10 @@ struct AdminSection:View{
 struct AdminRecord:View{
     @EnvironmentObject var app:Store
     let key:String,item:J
-    @State var reason="",rank="",roles="",status=""
+    @State var reason=""
+    @State var rank=""
+    @State var roles=""
+    @State var status=""
     var target:String{"/admin/"+key+"/"+escape(item.id)}
     var body:some View{
         Form{
@@ -141,7 +145,22 @@ struct AdminRecord:View{
 struct AdminEditor:View{
     let key:String
     var item=J()
-    @State var name="",zh="",id="",kind="categories",message="",enabled=true,notify=false,pinned=false,important=false,priority=0,url="",action="",start="",end="",photo="",images=[String]()
+    @State var name=""
+    @State var zh=""
+    @State var id=""
+    @State var kind="categories"
+    @State var message=""
+    @State var enabled=true
+    @State var notify=false
+    @State var pinned=false
+    @State var important=false
+    @State var priority=0
+    @State var url=""
+    @State var action=""
+    @State var start=""
+    @State var end=""
+    @State var photo=""
+    @State var images=[String]()
     var body:some View{
         Form{
             if key != "launcher-notices"{TextField("标识",text:$id).textInputAutocapitalization(.never)}

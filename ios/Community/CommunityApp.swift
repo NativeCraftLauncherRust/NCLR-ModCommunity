@@ -63,7 +63,12 @@ struct Browser:View{
 }
 @MainActor final class Portal:NSObject,ObservableObject,WKNavigationDelegate,WKUIDelegate{
     let web=WKWebView()
-    @Published var error:String?,host="nclauncher.top",back=false,dialog="",ask=false,canCancel=false
+    @Published var error:String?
+    @Published var host="nclauncher.top"
+    @Published var back=false
+    @Published var dialog=""
+    @Published var ask=false
+    @Published var canCancel=false
     var reply:((Bool)->Void)?
     func start(_ p:String){error=nil;if let u=URL(string:p){web.load(URLRequest(url:u))}}
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!){host=web.url?.host ?? "NCLR";back=web.canGoBack;error=nil}
