@@ -104,11 +104,13 @@ jobs:
           plutil -remove UIRequiredDeviceCapabilities "$SIMAPP/Info.plist"
           cp Payload/NCLRCommunity.app/Assets.car "$SIMAPP/"
           cp Payload/NCLRCommunity.app/AppIcon*.png "$SIMAPP/"
-          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator -module-name NCLRCommunity -parse-as-library -swift-version 5 -whole-module-optimization -Onone -D NCLR_CHECKS Community/*.swift Tests/DeviceChecks.swift -o "$SIMAPP/NCLRCommunity"
+          cp Tests/Simulator.entitlements "$SIMROOT/entitlements.plist"
+          plutil -lint "$SIMROOT/entitlements.plist"
+          /usr/bin/derq query -f xml -i "$SIMROOT/entitlements.plist" -o "$SIMROOT/entitlements.der" --raw
+          test -s "$SIMROOT/entitlements.der"
+          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator -module-name NCLRCommunity -parse-as-library -swift-version 5 -whole-module-optimization -Onone -D NCLR_CHECKS -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$SIMROOT/entitlements.plist" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$SIMROOT/entitlements.der" Community/*.swift Tests/DeviceChecks.swift -o "$SIMAPP/NCLRCommunity"
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$SIMAPP/Info.plist"
-          cp Tests/Simulator.entitlements "$SIMAPP/Simulator.entitlements"
-          plutil -lint "$SIMAPP/Simulator.entitlements"
-          codesign --force --sign - --entitlements "$SIMAPP/Simulator.entitlements" "$SIMAPP"
+          codesign --force --sign - "$SIMAPP"
           plutil -lint "$SIMAPP/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw -o - "$SIMAPP/Info.plist")" = top.nclauncher.community
           test -x "$SIMAPP/NCLRCommunity"
