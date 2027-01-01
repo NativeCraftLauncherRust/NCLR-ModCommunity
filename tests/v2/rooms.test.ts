@@ -168,11 +168,90 @@ test('community rooms enforce accounts, generated IDs, passwords, superadmin, ca
     assert.equal(failedJoin.status,409);
     assert.equal(failedJoin.body.error.code,'room_failed');
 
+    // A full lobby can assemble, talk, and free seats before the world opens.
+    const lobby=await request('/api/v1/launcher/rooms',hostAToken,'POST',{lobby:true,password:'friends',requiredMods:mods.slice(0,2)});
+    assert.equal(lobby.status,201);
+    const lobbyId=lobby.body.room.id, hostSeat=lobby.body.seat;
+    const hostHeader={'X-NCLR-Room-Token':lobby.body.roomToken};
+    const act=(action,token,body,headers)=>request('/api/v1/launcher/rooms/'+lobbyId+'/'+action,token,'POST',body,headers);
+    const admit=token=>act('join',token,{lobby:true,password:'friends'});
+    assert.equal((await act('join',members[0],{lobby:true})).status,403);
+    const alice=await admit(members[0]), a={seat:alice.body.seat}, h={seat:hostSeat};
+    assert.equal(alice.body.code,null);
+    assert.equal(alice.body.requiredMods.length,2);
+    assert.equal((await act('launch',members[0],a)).body.error.code,'room_not_ready');
+    assert.equal((await act('lobby',null,a)).status,401);
+    assert.equal((await act('lobby',members[1],a)).status,403);
+    assert.equal((await act('chat',members[1],{...a,text:'no'})).status,403);
+    assert.equal((await act('ready',members[0],{...h,ready:true})).status,403);
+    assert.equal((await act('ready',members[0],{...a,ready:true})).status,204);
+    assert.equal((await act('kick',members[0],{...a,target:hostSeat})).status,403);
+    assert.equal((await act('kick',hostAToken,{...h,target:hostSeat})).status,409);
+    for(const text of ['  ','a'+String.fromCharCode(1),'x'.repeat(301)])
+      assert.equal((await act('chat',members[0],{...a,text})).status,422);
+    assert.equal((await act('chat',members[0],{...a,text:'  来了  '})).status,204);
+    const state=(await act('lobby',hostAToken,h)).body;
+    assert.equal(state.members.length,2);
+    assert.equal(state.members[0].role,'host');
+    assert.equal(state.members[1].ready,true);
+    assert.equal(state.members[1].displayName,'ROOM-MEMBER-0');
+    assert.ok('avatar' in state.members[1]);
+    assert.equal(state.messages[0].text,'来了');
+    assert.equal(state.messages[0].username,'room-member-0');
+    const delta=(await act('lobby',members[0],{...a,knownMods:state.modRevision,after:state.messages[0].id})).body;
+    assert.deepEqual(delta.messages,[]);
+    assert.ok(!('requiredMods' in delta.room));
+    assert.equal((await act('ready',members[0],{...a,ready:false})).status,204);
+    for(let i=0;i<7;i++) assert.equal((await act('chat',members[0],{...a,text:'ok'})).status,204);
+    assert.equal((await act('chat',members[0],{...a,text:'too fast'})).status,429);
+    const admin=await act('join',ownerToken,{lobby:true});
+    assert.equal(admin.body.passwordBypassed,true);
+    const adm={seat:admin.body.seat};
+    assert.equal((await act('kick',ownerToken,{...adm,target:a.seat})).status,403);
+    for(let i=1;i<=5;i++) assert.equal((await admit(members[i])).status,200);
+    assert.equal((await admit(members[6])).body.error.code,'room_full');
+    assert.equal((await act('leave',members[0],a)).status,204);
+    assert.equal((await act('lobby',members[0],a)).status,403);
+    const reentered=await admit(members[0]), a2={seat:reentered.body.seat};
+    assert.notEqual(a2.seat,a.seat);
+    assert.equal((await act('leave',members[0],a)).status,204);
+    assert.equal((await act('lobby',members[0],a2)).body.members.length,8);
+    assert.equal((await act('report',null,{status:'open',code:'456789',requiredMods:mods.slice(0,3)},hostHeader)).status,200);
+    const launch=(await act('launch',members[0],a2)).body;
+    assert.equal(launch.code,'456789');
+    assert.equal(launch.room.requiredMods.length,3);
+    const fingerprint=(await import('node:crypto')).createHash('sha256').update(launch.ticket).digest('hex');
+    const access={code:'456789',connected:[fingerprint]};
+    assert.equal((await act('access',members[0],access)).status,401);
+    assert.deepEqual((await act('access',null,access,hostHeader)).body.allowed,[fingerprint]);
+    const live=JSON.stringify((await act('lobby',ownerToken,adm)).body);
+    for(const value of [fingerprint,launch.ticket,lobby.body.roomToken,'456789']) assert.ok(!live.includes(value));
+    assert.equal((await act('kick',hostAToken,{...h,target:a2.seat})).status,204);
+    assert.equal((await act('lobby',members[0],a2)).body.error.code,'room_kicked');
+    assert.equal((await admit(members[0])).body.error.code,'room_kicked');
+    assert.equal((await act('launch',members[0],a2)).status,403);
+    assert.deepEqual((await act('access',null,access,hostHeader)).body.allowed,[]);
+    const replacement=await admit(members[6]);
+    assert.equal(replacement.body.room.memberCount,8);
+    assert.equal(replacement.body.code,null);
+    run('UPDATE launcher_room_members SET lease_until=1 WHERE seat=?',replacement.body.seat);
+    assert.equal((await act('lobby',hostAToken,h)).body.members.length,7);
+    const adminGame=(await act('launch',ownerToken,adm)).body;
+    const kickHash=(await import('node:crypto')).createHash('sha256').update(adminGame.ticket).digest('hex');
+    assert.deepEqual((await act('access',null,{...access,kick:kickHash},hostHeader)).body.allowed,[]);
+    assert.equal((await act('lobby',ownerToken,adm)).body.error.code,'room_kicked');
+    assert.equal((await act('leave',hostAToken,h)).status,204);
+    for(const table of ['members','chat','kicks']) assert.equal(one('SELECT count(*) AS n FROM launcher_room_'+table+' WHERE room_id=?',lobbyId).n,0);
+    assert.equal((await act('access',null,access,hostHeader)).status,410);
+
     const openapi=await app.request(base+'/docs/community/openapi.json');
     const spec=await openapi.json();
     assert.deepEqual(spec.paths['/api/v1/launcher/rooms'].get.security,[{AppBearer:[]},{WebCookie:[],CSRF:[]}]);
     assert.deepEqual(spec.paths['/api/v1/launcher/rooms/{id}/report'].post.security,[{RoomToken:[]}]);
 
+    for(const action of ['chat','lobby','ready','kick','launch','leave'])
+      assert.deepEqual(spec.paths['/api/v1/launcher/rooms/{id}/'+action].post.security,[{AppBearer:[]},{WebCookie:[],CSRF:[]}]);
+    assert.deepEqual(spec.paths['/api/v1/launcher/rooms/{id}/access'].post.security,[{RoomToken:[]}]);
     console.log(JSON.stringify({ok:true,roomId:room.id,roomTokenLength:roomToken.length,mods:mods.length}));
   `
   try {

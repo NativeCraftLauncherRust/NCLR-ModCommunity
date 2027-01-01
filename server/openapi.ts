@@ -39,7 +39,7 @@ const launcherRoom=object({
   status:{enum:['starting','open','closed','failed']},
   passwordProtected:boolean,
   capacity:{...integer,minimum:2,maximum:16},
-  memberCount:integer,
+  memberCount:integer,lobby:boolean,
   requiredMods:arr(ref('RequiredMod')),
   isHost:boolean,
   joined:boolean,
@@ -47,7 +47,12 @@ const launcherRoom=object({
   updatedAt:integer,
   expiresAt:integer,
 },['id','host','status','passwordProtected','capacity','memberCount','requiredMods','isHost','joined'])
+const seat={...string,pattern:'^[a-f0-9]{32}$'}
+const roomHash={...string,pattern:'^[a-f0-9]{64}$'}
+const roomPerson={username:string,displayName:string,avatar:nullable}
 const schemas={
+  LobbyMember:object({...roomPerson,seat,role:{enum:['host','member']},ready:boolean}),
+  LobbyMessage:object({...roomPerson,id:integer,text:string,sentAt:integer}),
   Error:object({error:object({code:string,message:string,requestId:string})}),
   Project:object({id:string,slug:string,internalId:string,name:string,summary:string,description:string,category:nullable,
     tags:strings,license:string,icon:nullable,screenshots:strings,sourceUrl:nullable,issuesUrl:nullable,authors:strings,username:string,
@@ -94,9 +99,13 @@ const replies:Record<string,unknown>={
   'POST /api/v1/updates':object({items:arr(object({project:string,version:string,
     available:{anyOf:[ref('Version'),{type:'null'}]},revoked:boolean}))}),
   'GET /api/v1/launcher/rooms':object({version:{const:1},items:arr(ref('LauncherRoom')),page:integer,limit:integer,hasMore:boolean,serverTime:integer}),
-  'POST /api/v1/launcher/rooms':object({room:ref('LauncherRoom'),roomToken:string},['room','roomToken']),
-  'POST /api/v1/launcher/rooms/{id}/join':object({room:ref('LauncherRoom'),code:{...string,pattern:'^\\d{6}$'},
-    passwordBypassed:boolean,requiredMods:arr(ref('RequiredMod'))},['room','code','passwordBypassed','requiredMods']),
+  'POST /api/v1/launcher/rooms':object({room:ref('LauncherRoom'),roomToken:string,seat}),
+  'POST /api/v1/launcher/rooms/{id}/join':object({room:ref('LauncherRoom'),code:nullable,seat,
+    passwordBypassed:boolean,requiredMods:arr(ref('RequiredMod'))}),
+  'POST /api/v1/launcher/rooms/{id}/lobby':object({room:{...launcherRoom,required:launcherRoom.required.filter(k=>k!=='requiredMods')},
+    modRevision:roomHash,members:arr(ref('LobbyMember')),messages:arr(ref('LobbyMessage'))}),
+  'POST /api/v1/launcher/rooms/{id}/launch':object({room:ref('LauncherRoom'),code:string,ticket:nullable},['room']),
+  'POST /api/v1/launcher/rooms/{id}/access':object({allowed:arr(roomHash)}),
   'POST /api/v1/launcher/rooms/{id}/report':object({roomId:string,status:{enum:['open','closed','failed']},expiresAt:integer}),
 }
 const payloads:Record<string,unknown>={
@@ -146,8 +155,15 @@ const payloads:Record<string,unknown>={
   'POST /api/v1/admin/jobs/{id}/retry':object({confirm}),
   'PUT /api/v1/admin/taxonomy/{kind}/{id}':object({name:string,nameZh:string,confirm},['name','confirm']),
   'PUT /api/v1/admin/announcements/{id}':object({title:string,body:string,active:boolean,notify:boolean,confirm},['title','body','active','confirm']),
-  'POST /api/v1/launcher/rooms':object({password:{...string,maxLength:64},gameVersion:nullable},[]),
-  'POST /api/v1/launcher/rooms/{id}/join':object({password:{...string,maxLength:64}},[]),
+  'POST /api/v1/launcher/rooms':object({password:{...nullable,maxLength:64},gameVersion:nullable,lobby:boolean,requiredMods:arr(ref('RequiredMod'))},[]),
+  'POST /api/v1/launcher/rooms/{id}/join':object({password:{...string,maxLength:64},lobby:boolean},[]),
+  'POST /api/v1/launcher/rooms/{id}/lobby':object({seat,after:integer,knownMods:roomHash},['seat']),
+  'POST /api/v1/launcher/rooms/{id}/chat':object({seat,text:{...string,minLength:1,maxLength:300}}),
+  'POST /api/v1/launcher/rooms/{id}/ready':object({seat,ready:boolean}),
+  'POST /api/v1/launcher/rooms/{id}/kick':object({seat,target:seat}),
+  'POST /api/v1/launcher/rooms/{id}/leave':object({seat}),
+  'POST /api/v1/launcher/rooms/{id}/launch':object({seat}),
+  'POST /api/v1/launcher/rooms/{id}/access':object({code:string,connected:arr(roomHash),kick:roomHash},['code','connected']),
   'POST /api/v1/launcher/rooms/{id}/report':object({status:{enum:['open','closed','failed']},code:{anyOf:[{...string,pattern:'^\\d{6}$'},nullable]},
     requiredMods:arr(ref('RequiredMod'))},['status']),
 }
@@ -173,9 +189,9 @@ export function openapi(app:Hono<Env>) {
       for (const name of ['X-File-Name','Idempotency-Key']) parameters.push({name,in:'header',required:true,schema:string})
       parameters.push({name:'Content-Length',in:'header',required:true,schema:{type:'integer',minimum:22}})
     }
-    const engineReport=endpoint==='POST /api/v1/launcher/rooms/{id}/report'
+    const engineReport=['POST /api/v1/launcher/rooms/{id}/report','POST /api/v1/launcher/rooms/{id}/access'].includes(endpoint)
     if (engineReport) parameters.push({name:'X-NCLR-Room-Token',in:'header',required:true,schema:string})
-    const publicGet=r.method==='GET' && path!=='/api/v1/launcher/rooms' && (!/\/(me|workspace|admin|notifications|uploads|feedback|sessions)(\/|$)/.test(path))
+    const publicGet=r.method==='GET' && !path.startsWith('/api/v1/launcher/rooms') && (!/\/(me|workspace|admin|notifications|uploads|feedback|sessions)(\/|$)/.test(path))
     const publicMutation=/^POST \/api\/auth\/(register|login|recover|refresh|github\/app|github\/exchange)$/.test(endpoint)||endpoint==='POST /api/v1/updates'
     const payload=payloads[endpoint]
     const model=replies[endpoint]
