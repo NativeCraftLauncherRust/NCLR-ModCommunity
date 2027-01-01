@@ -10,6 +10,27 @@ concurrency:
   group: community-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Isolated community, account and publishing tests
+        working-directory: ios/Tests
+        run: |
+          set -eo pipefail
+          mkdir -p ../previews
+          cp -R ../../server ./server
+          npm ci --ignore-scripts --no-audit --no-fund
+          node accounts.mjs | tee ../previews/accounts.log
+          node expanded.mjs | tee ../previews/community.log
+          node publishing.mjs | tee ../previews/publishing.log
   ios:
     runs-on: xcode-27
     timeout-minutes: 34
@@ -66,7 +87,8 @@ jobs:
           plutil -remove UIRequiredDeviceCapabilities "$SIMAPP/Info.plist"
           cp Payload/NCLRCommunity.app/Assets.car "$SIMAPP/"
           cp Payload/NCLRCommunity.app/AppIcon*.png "$SIMAPP/"
-          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator -module-name NCLRCommunity -parse-as-library -swift-version 5 -whole-module-optimization -Onone Community/*.swift -o "$SIMAPP/NCLRCommunity"
+          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator -module-name NCLRCommunity -parse-as-library -swift-version 5 -whole-module-optimization -Onone -D NCLR_CHECKS Community/*.swift Tests/DeviceChecks.swift -o "$SIMAPP/NCLRCommunity"
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$SIMAPP/Info.plist"
           codesign --force --sign - "$SIMAPP"
           plutil -lint "$SIMAPP/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw -o - "$SIMAPP/Info.plist")" = top.nclauncher.community
@@ -101,12 +123,46 @@ jobs:
           xcrun simctl io "$ID" screenshot previews/Dark.png
           xcrun simctl terminate "$ID" top.nclauncher.community
           xcrun simctl ui "$ID" appearance light
-          for TAB in 1 2 3 4; do
+          for TAB in 4 1 2 3; do
             SIMCTL_CHILD_NCLR_PREVIEW_TAB="$TAB" xcrun simctl launch "$ID" top.nclauncher.community -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
             sleep 9
             xcrun simctl io "$ID" screenshot "previews/Tab$TAB.png"
             xcrun simctl terminate "$ID" top.nclauncher.community
           done
+          for mode in 0 1; do
+            SIMCTL_CHILD_NCLR_AUTH_MODE="$mode" SIMCTL_CHILD_NCLR_PREVIEW_TAB=4 xcrun simctl launch "$ID" top.nclauncher.community -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+            sleep 8
+            xcrun simctl io "$ID" screenshot "previews/Auth$mode.png"
+            xcrun simctl terminate "$ID" top.nclauncher.community
+          done
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepare isolated simulator service
+        working-directory: ios/Tests
+        run: |
+          cp -R ../../server ./server
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test native app against the isolated local server
+        timeout-minutes: 5
+        run: |
+          set -eo pipefail
+          SIM_DOCUMENTS="$(xcrun simctl get_app_container "$ID" top.nclauncher.community data)/Documents"
+          export SIM_DOCUMENTS
+          node Tests/fixture.mjs --serve-simulator &
+          SERVICE=$!
+          trap 'kill "$SERVICE" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:17824/healthz
+          SIMCTL_CHILD_NCLR_RUN_TESTS=1 xcrun simctl launch "$ID" top.nclauncher.community -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          for N in {1..80}; do
+            if grep -Eq '^(FAILED|COMPLETED)' "$SIM_DOCUMENTS/checks.txt" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          cp "$SIM_DOCUMENTS/checks.txt" previews/device.log
+          cat previews/device.log
+          grep -q '^COMPLETED' previews/device.log
+          xcrun simctl terminate "$ID" top.nclauncher.community
       - uses: actions/upload-artifact@v4
         if: always()
         with:
