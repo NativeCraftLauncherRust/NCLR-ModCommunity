@@ -1,7 +1,5 @@
 import CryptoKit
-
 import SwiftUI
-
 import UniformTypeIdentifiers
 
 struct Developer: View {

@@ -1,5 +1,4 @@
 import PhotosUI
-
 import SwiftUI
 
 struct PictureUpload: View {

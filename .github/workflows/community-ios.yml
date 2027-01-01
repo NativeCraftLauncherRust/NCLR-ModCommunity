@@ -106,12 +106,14 @@ jobs:
           cp Payload/NCLRCommunity.app/AppIcon*.png "$SIMAPP/"
           xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator -module-name NCLRCommunity -parse-as-library -swift-version 5 -whole-module-optimization -Onone -D NCLR_CHECKS Community/*.swift Tests/DeviceChecks.swift -o "$SIMAPP/NCLRCommunity"
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$SIMAPP/Info.plist"
-          codesign --force --sign - "$SIMAPP"
+          cp Tests/Simulator.entitlements "$SIMAPP/Simulator.entitlements"
+          plutil -lint "$SIMAPP/Simulator.entitlements"
+          codesign --force --sign - --entitlements "$SIMAPP/Simulator.entitlements" "$SIMAPP"
           plutil -lint "$SIMAPP/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw -o - "$SIMAPP/Info.plist")" = top.nclauncher.community
           test -x "$SIMAPP/NCLRCommunity"
           xcrun vtool -show-build "$SIMAPP/NCLRCommunity"
-          codesign --verify "$SIMAPP"
+          codesign --verify --strict "$SIMAPP"
           echo "SIMAPP=$SIMAPP" >> "$GITHUB_ENV"
       - name: Boot iPhone
         timeout-minutes: 12
@@ -146,7 +148,7 @@ jobs:
             xcrun simctl io "$ID" screenshot "previews/Tab$TAB.png"
             xcrun simctl terminate "$ID" top.nclauncher.community
           done
-          for mode in 0 1; do
+          for mode in 0 1 2; do
             SIMCTL_CHILD_NCLR_AUTH_MODE="$mode" SIMCTL_CHILD_NCLR_PREVIEW_TAB=4 xcrun simctl launch "$ID" top.nclauncher.community -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
             sleep 8
             xcrun simctl io "$ID" screenshot "previews/Auth$mode.png"

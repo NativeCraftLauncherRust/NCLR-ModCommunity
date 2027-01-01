@@ -1,9 +1,6 @@
 import CryptoKit
-
 import SwiftUI
-
 import UIKit
-
 import UniformTypeIdentifiers
 
 #if NCLR_CHECKS && targetEnvironment(simulator)

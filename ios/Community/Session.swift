@@ -1,11 +1,16 @@
 import AuthenticationServices
+
 import CryptoKit
+
 import Foundation
+
 import Security
+
 import SwiftUI
-import UIKit
 
 // GitHub owns the authorization screen. No credentials are collected by the app.
+import UIKit
+
 struct ServerError: LocalizedError {
   let status: Int
   let code: String
@@ -50,11 +55,16 @@ struct Credential: Codable {
 }
 enum Vault {
   static var key: [String: Any] {
-    [
+    var item: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "top.nclauncher.community.session",
       kSecAttrAccount as String: "app-session", kSecAttrSynchronizable as String: false,
     ]
+    #if NCLR_CHECKS && targetEnvironment(simulator)
+      // The ad hoc simulator test bundle is not issued a team-prefixed group.
+      item[kSecAttrAccessGroup as String] = "local.nclr.community.test"
+    #endif
+    return item
   }
   static func read() -> Credential? {
     var query = key
@@ -74,7 +84,7 @@ enum Vault {
     if status == errSecItemNotFound {
       status = SecItemAdd(key.merging(props) { _, new in new } as CFDictionary, nil)
     }
-    if status != errSecSuccess { throw AppError("无法使用系统钥匙串，请检查应用签名并解锁设备。") }
+    if status != errSecSuccess { throw AppError("无法使用系统钥匙串（\(status)），请检查应用签名并解锁设备。") }
   }
   static func remove() { SecItemDelete(key as CFDictionary) }
 }
