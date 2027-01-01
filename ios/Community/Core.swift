@@ -13,7 +13,7 @@ func endpoint(_ path:String,_ params:[String:String]) -> String {
     let parts = params.filter{!$0.value.isEmpty}.sorted{$0.key<$1.key}.map{escape($0.key)+"="+escape($0.value)}
     return parts.isEmpty ? path : path+(path.contains("?") ? "&" : "?")+parts.joined(separator:"&")
 }
-func resource(_ name:String)->URL { Bundle.main.bundleURL.appendingPathComponent("Resources").appendingPathComponent(name) }
+func resource(_ name:String)->URL { Bundle.main.bundleURL.appendingPathComponent("ContentData").appendingPathComponent(name) }
 func bytes(_ n:Int)->String { ByteCountFormatter.string(fromByteCount:Int64(n),countStyle:.file) }
 func read(_ url:URL)->J { guard let data=try? Data(contentsOf:url) else{return J()}; return J.decode(data) }
 struct J {

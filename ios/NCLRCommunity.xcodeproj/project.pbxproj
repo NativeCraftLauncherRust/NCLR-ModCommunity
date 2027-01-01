@@ -20,7 +20,7 @@ DBDE06FEFB146C70FA97BFAD = {isa = PBXBuildFile; fileRef = 2FA192C500AD0F6294EB68
 106C16F07F2747A32E2B3B87 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Community/Workspace.swift"; sourceTree = "<group>"; };
 C01C88BF6F8F8F08282F24F0 = {isa = PBXBuildFile; fileRef = 106C16F07F2747A32E2B3B87; };
 7B594B6DB375E1BF3F23CDD6 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
-B79DB104333CE314A45632CA = {isa = PBXFileReference; lastKnownFileType = folder; path = "Resources"; sourceTree = "<group>"; };
+B79DB104333CE314A45632CA = {isa = PBXFileReference; lastKnownFileType = folder; path = "ContentData"; sourceTree = "<group>"; };
 357BD5B58AE9EE4BE3BE04A2 = {isa = PBXBuildFile; fileRef = B79DB104333CE314A45632CA; };
 28AAD1477D5182D66D4B03B3 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
 993A6F0DC816349E9715E5C7 = {isa = PBXBuildFile; fileRef = 28AAD1477D5182D66D4B03B3; };
