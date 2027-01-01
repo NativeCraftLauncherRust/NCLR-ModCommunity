@@ -184,13 +184,22 @@ struct Loader<Content:View>:View{
     @State private var loading=false
     @State private var version=0
     init(_ path:String,@ViewBuilder content:@escaping(J)->Content){self.path=path;self.content=content}
+    @State private var resolved=""
+    @State private var loadedPath=""
     var body:some View {
+        let key=path+"#\(app.revision)-\(version)"
         Group {
-            if data.exists {content(data)}
+            if resolved != key {
+                ProgressView().frame(maxWidth:.infinity).task(id:key){
+                    await load(next:false)
+                    if !Task.isCancelled {resolved=key}
+                }
+            }
+            if data.exists && loadedPath==path {content(data)}
             if !error.isEmpty {VStack{Text(error).foregroundStyle(.secondary);Button("重试"){version+=1}}}
-            if loading {ProgressView().frame(maxWidth:.infinity)}
-            if data["hasMore"].flag && !loading {Button("加载更多"){Task{await load(next:true)}}}
-        }.task(id:path+"#\(app.revision)-\(version)"){await load(next:false)}
+            if resolved==key && loading {ProgressView().frame(maxWidth:.infinity)}
+            if resolved==key && data["hasMore"].flag && !loading {Button("加载更多"){Task{await load(next:true)}}}
+        }
     }
     func load(next:Bool) async {
         loading=true;error=""
@@ -200,7 +209,7 @@ struct Loader<Content:View>:View{
             let response=try await app.request(url)
             try Task.checkCancellation()
             if next {var d=response.dict;d["items"]=(data.items+response.items).map(\.raw);data=J(d)}
-            else{data=response}
+            else{data=response;loadedPath=path}
         }catch{if !Task.isCancelled{self.error=error.localizedDescription}}
     }
 }
